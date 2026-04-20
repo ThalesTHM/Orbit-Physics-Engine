@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Black Hole Merger — Gravitational Waves</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { overflow: hidden; background: #000; font-family: 'Segoe UI', sans-serif; }
+        canvas { display: block; }
+        #info {
+            position: absolute; top: 10px; left: 10px; color: #fff;
+            background: rgba(0,0,0,0.8); padding: 15px; border-radius: 8px;
+            font-size: 13px; min-width: 320px; pointer-events: none;
+        }
+        #info h2 { margin-bottom: 8px; font-size: 16px; color: #bb44ff; }
+        #info p { margin: 3px 0; }
+        .bh1-label { color: #ff4400; font-weight: bold; }
+        .bh2-label { color: #4488ff; font-weight: bold; }
+        #controls {
+            position: absolute; bottom: 10px; left: 10px; color: #fff;
+            background: rgba(0,0,0,0.7); padding: 12px; border-radius: 8px; font-size: 13px;
+        }
+        #controls label { margin-right: 14px; display: inline-block; margin-bottom: 4px; }
+        .legend {
+            position: absolute; top: 10px; right: 10px; color: #fff;
+            background: rgba(0,0,0,0.7); padding: 12px; border-radius: 8px; font-size: 13px;
+        }
+        .legend span { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+
+    </style>
+</head>
+<body>
+
+    <div id="info">
+        <h2>Black Hole Merger</h2>
+        <p>Two black holes spiral inward via gravitational wave emission.</p>
+        <hr style="border-color:#333;margin:8px 0;">
+        <p class="bh1-label" id="bh1Info">BH&#x2081;: &#x2014;</p>
+        <p id="bh1RS">RS&#x2081;: &#x2014;</p>
+        <p id="bh1Vel">Vel&#x2081;: &#x2014;</p>
+        <hr style="border-color:#333;margin:8px 0;">
+        <p class="bh2-label" id="bh2Info">BH&#x2082;: &#x2014;</p>
+        <p id="bh2RS">RS&#x2082;: &#x2014;</p>
+        <p id="bh2Vel">Vel&#x2082;: &#x2014;</p>
+        <hr style="border-color:#333;margin:8px 0;">
+        <p id="separation">Separation: &#x2014;</p>
+        <p id="gwFreq">GW frequency: &#x2014;</p>
+        <p id="gwStrain">GW strain (h): &#x2014;</p>
+        <p id="simTime">Time: 0</p>
+        <p id="phaseInfo" style="color:#bb44ff;font-weight:bold;"></p>
+    </div>
+    <div class="legend">
+        <p><span style="background:#111;border:2px solid #ff4400;"></span>BH&#x2081; (30 M&#x2609;)</p>
+        <p><span style="background:#111;border:2px solid #4488ff;"></span>BH&#x2082; (10 M&#x2609;)</p>
+        <p style="color:#bb44ff;margin-top:4px">Grid ripples = gravitational waves</p>
+        <p style="color:#446;margin-top:2px">Grid well = spacetime curvature</p>
+    </div>
+    <div id="controls">
+        <label>Time Speed: <input type="range" id="timeScale" min="0.1" max="30" step="0.1" value="5">
+        <span id="tsVal">5x</span></label>
+        <label>Trail: <input type="range" id="trailLen" min="50" max="5000" step="50" value="2000">
+        <span id="tlVal">2000</span></label>
+        <br>
+        <label><input type="checkbox" id="showGrid" checked> Spacetime grid</label>
+        <label><input type="checkbox" id="showWaves" checked> GW on grid</label>
+    </div>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        // ============ CONSTANTS ============
+        const G = 6.674e-11;
+        const C = 3e8;
+        const SOLAR_MASS = 1.989e30;
+        const SCALE = 2e-4;
+        const MAX_TRAIL = 5000;
+
+        let BH1_MASS = 30 * SOLAR_MASS;
+        let BH2_MASS = 10 * SOLAR_MASS;
+        let TOTAL_MASS = BH1_MASS + BH2_MASS;
+
+        function schwarzschild(m) { return 2 * G * m / (C * C); }
+        let BH1_RS = schwarzschild(BH1_MASS);
+        let BH2_RS = schwarzschild(BH2_MASS);
+
+        const INIT_SEPARATION = 6e5;
+        let R1 = INIT_SEPARATION * BH2_MASS / TOTAL_MASS;
+        let R2 = INIT_SEPARATION * BH1_MASS / TOTAL_MASS;
+        const ORBITAL_PERIOD = 2 * Math.PI * Math.sqrt(Math.pow(INIT_SEPARATION, 3) / (G * TOTAL_MASS));
+        let V1 = 2 * Math.PI * R1 / ORBITAL_PERIOD;
+        let V2 = 2 * Math.PI * R2 / ORBITAL_PERIOD;
+
+        // ============ VISUAL CONSTANTS ============
+        const GRID_INNER = 400;     // dense region around center
+        const GRID_OUTER = 500000;  // outer edge — truly unreachable
+        const GRID_N_INNER = 700;
+        const GRID_N_OUTER = 100;    // more outer lines for smooth fade
+        const GRID_N_VAL = GRID_N_INNER + GRID_N_OUTER;
+        const BH1_DISPLAY_R = 18;
+        const BH2_DISPLAY_R = 9;
+        const WELL_DEPTH_BH1 = 90;
+        const WELL_DEPTH_BH2 = 45;
+        const WELL_WIDTH_BH1 = 45;
+        const WELL_WIDTH_BH2 = 28;
+
+        // ============ SCENE ============
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 1, 2000000);
+        camera.position.set(250, 160, 350);
+        const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        document.body.appendChild(renderer.domElement);
+
+        const camControls = new OrbitControls(camera, renderer.domElement);
+        camControls.enableDamping = true;
+        camControls.target.set(0, -30, 0);
+
+        // ============ STARS ============
+        {
+            const n = 8000;
+            const pos = new Float32Array(n * 3);
+            const col = new Float32Array(n * 3);
+            for (let i = 0; i < n; i++) {
+                const r = 5000 + Math.random() * 60000;
+                const th = Math.random() * Math.PI * 2;
+                const ph = Math.acos(2 * Math.random() - 1);
+                pos[i*3] = r*Math.sin(ph)*Math.cos(th);
+                pos[i*3+1] = r*Math.sin(ph)*Math.sin(th);
+                pos[i*3+2] = r*Math.cos(ph);
+                const b = 0.4 + Math.random() * 0.6;
+                col[i*3] = b; col[i*3+1] = b; col[i*3+2] = b;
+            }
+            const g = new THREE.BufferGeometry();
+            g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+            scene.add(new THREE.Points(g, new THREE.PointsMaterial({ size: 1.5, vertexColors: true, sizeAttenuation: false })));
+        }
+        scene.add(new THREE.AmbientLight(0x222222));
+
+        // ============ BH MESHES ============
+        function makeBH(displayR, glowColor, diskColor) {
+            const group = new THREE.Group();
+            group.add(new THREE.Mesh(
+                new THREE.SphereGeometry(displayR, 48, 48),
+                new THREE.MeshBasicMaterial({ color: 0x000000 })
+            ));
+            group.add(new THREE.Mesh(
+                new THREE.SphereGeometry(displayR * 1.2, 48, 48),
+                new THREE.MeshBasicMaterial({ color: glowColor, transparent: true, opacity: 0.2 })
+            ));
+            const disk = new THREE.Mesh(
+                new THREE.RingGeometry(displayR * 1.3, displayR * 3.5, 96),
+                new THREE.MeshBasicMaterial({ color: diskColor, side: THREE.DoubleSide, transparent: true, opacity: 0.4 })
+            );
+            disk.rotation.x = Math.PI / 2;
+            group.add(disk);
+            group.userData.disk = disk;
+            return group;
+        }
+
+        const bh1Group = makeBH(BH1_DISPLAY_R, 0xff2200, 0xff4400);
+        const bh2Group = makeBH(BH2_DISPLAY_R, 0x2244ff, 0x4488ff);
+        scene.add(bh1Group);
+        scene.add(bh2Group);
+
+        // Merged BH (hidden until merger)
+        const mergedGroup = new THREE.Group();
+        mergedGroup.visible = false;
+        scene.add(mergedGroup);
+
+        // ============ TRAILS ============
+        function mkTrail(color) {
+            const arr = new Float32Array(MAX_TRAIL * 3);
+            const geom = new THREE.BufferGeometry();
+            geom.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+            geom.setDrawRange(0, 0);
+            const line = new THREE.Line(geom, new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.4 }));
+            scene.add(line);
+            return { geom, line, index: 0, count: 0 };
+        }
+        const trail1 = mkTrail(0xff4400);
+        const trail2 = mkTrail(0x4488ff);
+
+        function addTrail(trail, x, y, z) {
+            const a = trail.geom.attributes.position;
+            a.array[trail.index * 3] = x;
+            a.array[trail.index * 3 + 1] = y;
+            a.array[trail.index * 3 + 2] = z;
+            a.needsUpdate = true;
+            trail.index = (trail.index + 1) % MAX_TRAIL;
+            trail.count = Math.min(trail.count + 1, MAX_TRAIL);
+            trail.geom.setDrawRange(0, Math.min(trail.count, maxTrailLen));
+        }
+
+        // ============ SPACETIME GRID ============
+        // Non-uniform grid: dense in center, stretching to edges
+        const GRID_N = GRID_N_VAL;
+        let gridCoords = []; // pre-computed coordinate positions
+        let gridLines = [];
+        let showGridFlag = true;
+        let showWavesFlag = true;
+
+        // Build non-uniform coordinate array: dense center, sparse edges
+        function buildGridCoords() {
+            const coords = [];
+            // Inner region: -GRID_INNER to +GRID_INNER, GRID_N_INNER steps
+            for (let i = 0; i <= GRID_N_INNER; i++) {
+                coords.push(-GRID_INNER + (2 * GRID_INNER / GRID_N_INNER) * i);
+            }
+            // Outer region: exponentially spaced from GRID_INNER to GRID_OUTER
+            // Outer region: exponential spacing so cells grow massive at the edges
+            const halfOuter = GRID_N_OUTER / 2;
+            for (let i = 1; i <= halfOuter; i++) {
+                const t = i / halfOuter;
+                // Exponential: e^(t*ln(ratio)) maps [0,1] -> [1, ratio]
+                const ratio = GRID_OUTER / GRID_INNER;
+                const v = GRID_INNER * Math.pow(ratio, t);
+                coords.push(v);
+                coords.unshift(-v);
+            }
+            coords.sort((a, b) => a - b);
+            return coords;
+        }
+        gridCoords = buildGridCoords();
+        const GRID_PTS = gridCoords.length;
+
+        function createGrid() {
+            const mat = new THREE.LineBasicMaterial({ color: 0x334466, transparent: true, opacity: 0.45 });
+            for (let i = 0; i < GRID_PTS; i++) {
+                const v = gridCoords[i];
+                // X-running line (constant z = v)
+                const pts1 = [];
+                for (let j = 0; j < GRID_PTS; j++) {
+                    pts1.push(new THREE.Vector3(gridCoords[j], 0, v));
+                }
+                const l1 = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts1), mat);
+                scene.add(l1);
+                gridLines.push(l1);
+                // Z-running line (constant x = v)
+                const pts2 = [];
+                for (let j = 0; j < GRID_PTS; j++) {
+                    pts2.push(new THREE.Vector3(v, 0, gridCoords[j]));
+                }
+                const l2 = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts2), mat);
+                scene.add(l2);
+                gridLines.push(l2);
+            }
+        }
+        createGrid();
+
+        // Pure visual well function: smooth funnel centered at (bx,bz), depth and width in screen units
+        function computeWell(x, z, bx, bz, depth, width) {
+            const dx = x - bx, dz = z - bz;
+            const r = Math.sqrt(dx * dx + dz * dz);
+            // Smooth well: y = -depth * width / (r + width)
+            // At r=0: y = -depth. At r=width: y = -depth/2. Falls off as 1/r far away.
+            return -depth * width / (r + width);
+        }
+
+        // GW ripple: propagating wave on grid
+        let gwTime = 0;
+        // Merger burst: a single powerful GW pulse emitted at merger
+        let mergerBurstAmp = 0;   // current amplitude (decays over time)
+        let mergerBurstTime = 0;  // time since burst
+        let mergerBurstCX = 0, mergerBurstCZ = 0; // burst origin
+
+        function computeGWRipple(x, z, comX, comZ, frequency, amplitude) {
+            if (!showWavesFlag || frequency < 0.001 || amplitude < 0.01) return 0;
+            const dx = x - comX, dz = z - comZ;
+            const r = Math.sqrt(dx * dx + dz * dz);
+            const waveSpeed = 80;
+            const k = 2 * Math.PI * frequency / waveSpeed;
+            const phase = k * r - 2 * Math.PI * frequency * gwTime;
+            const decay = amplitude / (1 + r * 0.003);
+            return decay * Math.sin(phase);
+        }
+
+        // Final GW burst: expanding ring wavefront
+        function computeMergerBurst(x, z) {
+            if (mergerBurstAmp < 0.1) return 0;
+            const dx = x - mergerBurstCX, dz = z - mergerBurstCZ;
+            const r = Math.sqrt(dx * dx + dz * dz);
+            const wavefront = mergerBurstTime * 200; // expanding at 200 units/s
+            const dist = r - wavefront;
+            const ringWidth = 60 + mergerBurstTime * 20; // widens as it travels
+            const envelope = Math.exp(-(dist * dist) / (2 * ringWidth * ringWidth));
+            return mergerBurstAmp * envelope * Math.sin(dist * 0.15);
+        }
+
+        // Compute grid Y at a single point
+        function gridYAt(x, z, bodies, gwP) {
+            let y = 0;
+            for (const b of bodies) {
+                y += computeWell(x, z, b.sx, b.sz, b.depth, b.width);
+            }
+            if (gwP) {
+                y += computeGWRipple(x, z, gwP.cx, gwP.cz, gwP.freq, gwP.amp);
+            }
+            y += computeMergerBurst(x, z);
+            return y;
+        }
+
+        function updateGrid(bodies, gwP) {
+            let lIdx = 0;
+            for (let i = 0; i < GRID_PTS; i++) {
+                const v = gridCoords[i];
+                // X-running line (z = v)
+                const a1 = gridLines[lIdx].geometry.attributes.position.array;
+                for (let j = 0; j < GRID_PTS; j++) {
+                    const x0 = gridCoords[j];
+                    a1[j * 3] = x0;
+                    a1[j * 3 + 1] = gridYAt(x0, v, bodies, gwP);
+                    a1[j * 3 + 2] = v;
+                }
+                gridLines[lIdx].geometry.attributes.position.needsUpdate = true;
+                lIdx++;
+                // Z-running line (x = v)
+                const a2 = gridLines[lIdx].geometry.attributes.position.array;
+                for (let j = 0; j < GRID_PTS; j++) {
+                    const z0 = gridCoords[j];
+                    a2[j * 3] = v;
+                    a2[j * 3 + 1] = gridYAt(v, z0, bodies, gwP);
+                    a2[j * 3 + 2] = z0;
+                }
+                gridLines[lIdx].geometry.attributes.position.needsUpdate = true;
+                lIdx++;
+            }
+        }
+
+        // ============ PHYSICS STATE ============
+        let bh1Pos = new THREE.Vector3(-R1, 0, 0);
+        let bh1Vel = new THREE.Vector3(0, 0, -V1);
+        let bh2Pos = new THREE.Vector3(R2, 0, 0);
+        let bh2Vel = new THREE.Vector3(0, 0, V2);
+        let simulationTime = 0;
+        let merged = false;
+        let mergedMass = 0;
+        let mergedPos = new THREE.Vector3();
+        let postMergeTime = 0;
+
+        function gravAccel(p1, p2, m2) {
+            const diff = new THREE.Vector3().subVectors(p2, p1);
+            const r = diff.length();
+            if (r < 1) return new THREE.Vector3();
+            return diff.normalize().multiplyScalar(G * m2 / (r * r));
+        }
+
+        function stepPhysics(dt) {
+            if (merged) return;
+            const sep = new THREE.Vector3().subVectors(bh2Pos, bh1Pos);
+            const r = sep.length();
+            if (r <= (BH1_RS + BH2_RS) * 1.5) { performMerger(); return; }
+
+            const a1 = gravAccel(bh1Pos, bh2Pos, BH2_MASS);
+            const a2 = gravAccel(bh2Pos, bh1Pos, BH1_MASS);
+
+            // Peters formula: GW energy loss → orbital decay
+            const Gfrac = Math.pow(G, 4) / Math.pow(C, 5);
+            const P_gw = (32 / 5) * Gfrac * BH1_MASS * BH1_MASS * BH2_MASS * BH2_MASS * TOTAL_MASS / Math.pow(r, 5);
+            const E_orbit = G * BH1_MASS * BH2_MASS / (2 * r);
+            const lossRate = P_gw / E_orbit;
+            const dragFactor = Math.max(0, 1 - lossRate * dt * 0.5);
+
+            // Velocity Verlet
+            const hv1 = bh1Vel.clone().add(a1.clone().multiplyScalar(dt / 2));
+            const hv2 = bh2Vel.clone().add(a2.clone().multiplyScalar(dt / 2));
+            bh1Pos.add(hv1.clone().multiplyScalar(dt));
+            bh2Pos.add(hv2.clone().multiplyScalar(dt));
+            const na1 = gravAccel(bh1Pos, bh2Pos, BH2_MASS);
+            const na2 = gravAccel(bh2Pos, bh1Pos, BH1_MASS);
+            bh1Vel.copy(hv1.add(na1.clone().multiplyScalar(dt / 2)).multiplyScalar(dragFactor));
+            bh2Vel.copy(hv2.add(na2.clone().multiplyScalar(dt / 2)).multiplyScalar(dragFactor));
+            simulationTime += dt;
+        }
+
+        function performMerger() {
+            merged = true;
+            mergedMass = BH1_MASS + BH2_MASS;
+            mergedPos.copy(
+                bh1Pos.clone().multiplyScalar(BH1_MASS)
+                .add(bh2Pos.clone().multiplyScalar(BH2_MASS))
+                .divideScalar(TOTAL_MASS)
+            );
+            bh1Group.visible = false;
+            bh2Group.visible = false;
+            trail1.line.visible = false;
+            trail2.line.visible = false;
+
+            const mR = BH1_DISPLAY_R * 1.4;
+            mergedGroup.clear();
+            mergedGroup.add(new THREE.Mesh(
+                new THREE.SphereGeometry(mR, 64, 64),
+                new THREE.MeshBasicMaterial({ color: 0x000000 })
+            ));
+            mergedGroup.add(new THREE.Mesh(
+                new THREE.SphereGeometry(mR * 1.2, 64, 64),
+                new THREE.MeshBasicMaterial({ color: 0xbb44ff, transparent: true, opacity: 0.25 })
+            ));
+            const mDisk = new THREE.Mesh(
+                new THREE.RingGeometry(mR * 1.3, mR * 4.5, 128),
+                new THREE.MeshBasicMaterial({ color: 0x9933ff, side: THREE.DoubleSide, transparent: true, opacity: 0.4 })
+            );
+            mDisk.rotation.x = Math.PI / 2;
+            mergedGroup.add(mDisk);
+
+            const mx = mergedPos.x * SCALE, mz = mergedPos.z * SCALE;
+            const bodies = [{ sx: mx, sz: mz, depth: WELL_DEPTH_BH1 * 1.6, width: WELL_WIDTH_BH1 * 1.3 }];
+            mergedGroup.position.set(mx, 0, mz);
+            mergedGroup.visible = true;
+            // Trigger final GW burst instead of flash
+            mergerBurstAmp = 40;
+            mergerBurstTime = 0;
+            mergerBurstCX = mx;
+            mergerBurstCZ = mz;
+        }
+
+        // ============ GW readout ============
+        function currentGWFreq() {
+            if (merged) return 0;
+            const r = new THREE.Vector3().subVectors(bh2Pos, bh1Pos).length();
+            return (1 / Math.PI) * Math.sqrt(G * TOTAL_MASS / Math.pow(r, 3));
+        }
+        function currentGWStrain() {
+            if (merged) return 0;
+            const r = new THREE.Vector3().subVectors(bh2Pos, bh1Pos).length();
+            const D = 4.1e22;
+            const mu = BH1_MASS * BH2_MASS / TOTAL_MASS;
+            const v2 = G * TOTAL_MASS / r;
+            return 4 * G * mu * v2 / (Math.pow(C, 4) * D);
+        }
+
+        // ============ UI ============
+        let userTimeScale = 5;
+        let maxTrailLen = 2000;
+        document.getElementById('timeScale').addEventListener('input', e => {
+            userTimeScale = parseFloat(e.target.value);
+            document.getElementById('tsVal').textContent = userTimeScale.toFixed(1) + 'x';
+        });
+        document.getElementById('trailLen').addEventListener('input', e => {
+            maxTrailLen = parseInt(e.target.value);
+            document.getElementById('tlVal').textContent = maxTrailLen;
+        });
+        document.getElementById('showGrid').addEventListener('change', e => {
+            showGridFlag = e.target.checked;
+            gridLines.forEach(l => l.visible = showGridFlag);
+        });
+        document.getElementById('showWaves').addEventListener('change', e => {
+            showWavesFlag = e.target.checked;
+        });
+
+        // ============ ANIMATION ============
+        const clock = new THREE.Clock();
+        let gridTimer = 0;
+        let paused = false;
+        window.addEventListener('keydown', (e) => { if (e.code === 'Space') { e.preventDefault(); paused = !paused; } });
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const rawDelta = clock.getDelta();
+            if (paused) { camControls.update(); renderer.render(scene, camera); return; }
+            const delta = Math.min(rawDelta, 0.1);
+
+            gwTime += delta;
+
+            if (!merged) {
+                const physicsDt = delta * userTimeScale * 0.001;
+                const steps = 40;
+                for (let i = 0; i < steps; i++) stepPhysics(physicsDt / steps);
+
+                const b1x = bh1Pos.x * SCALE, b1z = bh1Pos.z * SCALE;
+                const b2x = bh2Pos.x * SCALE, b2z = bh2Pos.z * SCALE;
+
+                // Compute physics-to-visual info
+                const sep = new THREE.Vector3().subVectors(bh2Pos, bh1Pos).length();
+                const closeness = Math.max(0.2, sep / INIT_SEPARATION);
+                // As BHs approach, wells get narrower (they deepen and tighten)
+                const wellWidthScale = Math.max(0.4, closeness);
+
+                const bodies = [
+                    { sx: b1x, sz: b1z, depth: WELL_DEPTH_BH1, width: WELL_WIDTH_BH1 * wellWidthScale },
+                    { sx: b2x, sz: b2z, depth: WELL_DEPTH_BH2, width: WELL_WIDTH_BH2 * wellWidthScale }
+                ];
+
+                // GW params: frequency and amplitude scale with inspiral progress
+                const com = bh1Pos.clone().multiplyScalar(BH1_MASS)
+                    .add(bh2Pos.clone().multiplyScalar(BH2_MASS)).divideScalar(TOTAL_MASS);
+                const freq = currentGWFreq();
+                const gwAmp = Math.min(18, 3 / closeness);
+                const gwP = {
+                    cx: com.x * SCALE, cz: com.z * SCALE,
+                    freq: freq * 0.008, amp: gwAmp
+                };
+
+                // Update grid at ~25fps
+                if (showGridFlag) {
+                    gridTimer += delta;
+                    if (gridTimer > 0.04) {
+                        updateGrid(bodies, gwP);
+                        gridTimer = 0;
+                    }
+                }
+
+                // BHs sit ON TOP of the grid plane (y=0), grid dips below them
+                bh1Group.position.set(b1x, 0, b1z);
+                bh2Group.position.set(b2x, 0, b2z);
+                bh1Group.userData.disk.rotation.z += delta * 2;
+                bh2Group.userData.disk.rotation.z -= delta * 3;
+
+                addTrail(trail1, b1x, 0, b1z);
+                addTrail(trail2, b2x, 0, b2z);
+
+                // HUD
+                document.getElementById('bh1Info').textContent = `BH\u2081: ${(BH1_MASS / SOLAR_MASS).toFixed(0)} M\u2609`;
+                document.getElementById('bh1RS').textContent = `RS\u2081: ${(BH1_RS / 1000).toFixed(2)} km`;
+                document.getElementById('bh1Vel').textContent = `Vel\u2081: ${(bh1Vel.length() / 1000).toFixed(0)} km/s (${(bh1Vel.length() / C * 100).toFixed(2)}% c)`;
+                document.getElementById('bh2Info').textContent = `BH\u2082: ${(BH2_MASS / SOLAR_MASS).toFixed(0)} M\u2609`;
+                document.getElementById('bh2RS').textContent = `RS\u2082: ${(BH2_RS / 1000).toFixed(2)} km`;
+                document.getElementById('bh2Vel').textContent = `Vel\u2082: ${(bh2Vel.length() / 1000).toFixed(0)} km/s (${(bh2Vel.length() / C * 100).toFixed(2)}% c)`;
+                document.getElementById('separation').textContent = `Separation: ${(sep / 1000).toFixed(1)} km`;
+                document.getElementById('gwFreq').textContent = `GW frequency: ${freq.toFixed(1)} Hz`;
+                document.getElementById('gwStrain').textContent = `GW strain: ${currentGWStrain().toExponential(2)}`;
+                document.getElementById('simTime').textContent = `Time: ${(simulationTime * 1000).toFixed(2)} ms`;
+                document.getElementById('phaseInfo').textContent = 'Phase: Inspiral';
+            } else {
+                postMergeTime += delta;
+                simulationTime += delta * userTimeScale * 0.001;
+
+                // Merger burst decay
+                if (mergerBurstAmp > 0.1) {
+                    mergerBurstTime += delta;
+                    mergerBurstAmp *= Math.exp(-delta * 0.4); // slow fade
+                }
+
+                // Ringdown pulsation
+                if (postMergeTime < 3) {
+                    const pulse = 1 + 0.15 * Math.sin(postMergeTime * 25) * Math.exp(-postMergeTime * 2);
+                    mergedGroup.scale.setScalar(pulse);
+                }
+
+                // Post-merge: single well + ringdown + merger burst GW
+                if (showGridFlag) {
+                    gridTimer += delta;
+                    if (gridTimer > 0.04) {
+                        const mx = mergedPos.x * SCALE, mz = mergedPos.z * SCALE;
+                        const mergedBodies = [{ sx: mx, sz: mz, depth: WELL_DEPTH_BH1 * 1.6, width: WELL_WIDTH_BH1 * 1.3 }];
+                        const ringdownAmp = 12 * Math.exp(-postMergeTime * 1.5);
+                        const ringdownFreq = 0.4 * Math.exp(-postMergeTime * 0.5);
+                        const gwP = ringdownAmp > 0.1 ? { cx: mx, cz: mz, freq: ringdownFreq, amp: ringdownAmp } : null;
+                        updateGrid(mergedBodies, gwP);
+                        mergedGroup.position.y = 0;
+                        gridTimer = 0;
+                    }
+                }
+
+                document.getElementById('bh1Info').textContent = '';
+                document.getElementById('bh1RS').textContent = '';
+                document.getElementById('bh1Vel').textContent = '';
+                document.getElementById('bh2Info').textContent = '';
+                document.getElementById('bh2RS').textContent = '';
+                document.getElementById('bh2Vel').textContent = '';
+                const finalRS = schwarzschild(mergedMass);
+                document.getElementById('separation').textContent = `Merged BH: ${(mergedMass / SOLAR_MASS).toFixed(0)} M\u2609`;
+                document.getElementById('gwFreq').textContent = `Final RS: ${(finalRS / 1000).toFixed(2)} km`;
+                document.getElementById('gwStrain').textContent = '';
+                document.getElementById('phaseInfo').textContent = postMergeTime < 2 ? 'Phase: Ringdown' : 'Phase: Post-merger';
+            }
+
+            camControls.update();
+            renderer.render(scene, camera);
+        }
+        animate();
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>

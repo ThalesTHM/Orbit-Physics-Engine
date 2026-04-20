@@ -1,0 +1,872 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dynamic Orbit Simulator</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { overflow: hidden; background: #000; font-family: 'Segoe UI', sans-serif; color: #ddd; }
+        canvas { display: block; }
+        #sidebar {
+            position: absolute; top: 0; right: 0; width: 370px; height: 100%;
+            background: rgba(10, 10, 30, 0.92); overflow-y: auto; padding: 15px;
+            border-left: 1px solid #334;
+        }
+        #sidebar h2 { color: #4fc3f7; margin-bottom: 10px; font-size: 17px; }
+        #sidebar h3 { color: #81d4fa; margin: 12px 0 6px; font-size: 14px; }
+        .body-card {
+            background: rgba(30, 30, 60, 0.8); border: 1px solid #445;
+            border-radius: 8px; padding: 10px; margin-bottom: 10px; position: relative;
+        }
+        .body-card.selected { border-color: #4fc3f7; }
+        .body-card label { display: block; font-size: 12px; margin: 4px 0 2px; color: #aab; }
+        .body-card input[type=number], .body-card select {
+            width: 100%; padding: 4px 6px; background: #1a1a3a; color: #ddd;
+            border: 1px solid #556; border-radius: 4px; font-size: 12px;
+        }
+        .body-card .row { display: flex; gap: 4px; }
+        .body-card .row > div { flex: 1; }
+        .body-card .remove-btn {
+            position: absolute; top: 6px; right: 6px; background: #a33;
+            border: none; color: #fff; border-radius: 4px; padding: 2px 8px;
+            cursor: pointer; font-size: 11px;
+        }
+        .body-card .remove-btn:hover { background: #c44; }
+        .body-card .color-dot {
+            display: inline-block; width: 12px; height: 12px; border-radius: 50%;
+            vertical-align: middle; margin-right: 6px;
+        }
+        #addBodyBtn {
+            width: 100%; padding: 8px; background: #2a6; border: none; color: #fff;
+            border-radius: 6px; cursor: pointer; font-size: 14px; margin-bottom: 10px;
+        }
+        #addBodyBtn:hover { background: #3b7; }
+        #startBtn {
+            width: 100%; padding: 10px; background: #36c; border: none; color: #fff;
+            border-radius: 6px; cursor: pointer; font-size: 15px; font-weight: bold;
+        }
+        #startBtn:hover { background: #47d; }
+        #resetBtn {
+            width: 100%; padding: 8px; background: #633; border: none; color: #fff;
+            border-radius: 6px; cursor: pointer; font-size: 13px; margin-top: 6px;
+        }
+        #resetBtn:hover { background: #844; }
+        #simControls {
+            position: absolute; bottom: 10px; left: 10px; background: rgba(0,0,0,0.75);
+            padding: 12px; border-radius: 8px; font-size: 13px; color: #fff;
+        }
+        #simControls label { margin-right: 12px; }
+        #bodyInfo {
+            position: absolute; top: 10px; left: 10px; background: rgba(0,0,0,0.75);
+            padding: 12px; border-radius: 8px; font-size: 12px; color: #fff;
+            max-width: 300px; max-height: 60vh; overflow-y: auto; pointer-events: none;
+        }
+        #bodyInfo h3 { color: #4fc3f7; margin-bottom: 6px; }
+        .bh-warning { color: #ff6; font-weight: bold; font-size: 11px; margin-top: 4px; }
+        input[type=color] { width: 30px; height: 24px; border: none; background: none; vertical-align: middle; cursor: pointer; }
+    </style>
+</head>
+<body>
+    <div id="bodyInfo"></div>
+    <div id="simControls" style="display:none;">
+        <label>Time Speed: <input type="range" id="timeScale" min="0.1" max="100" step="0.1" value="10">
+        <span id="tsVal">10x</span></label>
+        <label>Trail: <input type="range" id="trailLen" min="50" max="3000" step="50" value="800">
+        <span id="tlVal">800</span></label>
+        <label style="margin-left:16px;"><input type="checkbox" id="realSize"> Real proportions</label>
+        <label style="margin-left:16px;"><input type="checkbox" id="showGW"> Gravitational Waves</label>
+    </div>
+    <div id="sidebar">
+        <h2>Dynamic Orbit Simulator</h2>
+        <p style="font-size:12px;color:#889;margin-bottom:12px;">Configure celestial bodies, then press Start.</p>
+        <h3>Templates</h3>
+        <select id="templateSelect" style="width:100%;padding:6px;background:#1a1a3a;color:#ddd;border:1px solid #556;border-radius:4px;margin-bottom:12px;font-size:13px;">
+            <option value="">— Choose a preset —</option>
+            <option value="earth-moon">Earth + Moon</option>
+            <option value="sun-earth">Sun + Earth</option>
+            <option value="sun-earth-moon">Sun + Earth + Moon (zoom Earth to see Moon)</option>
+            <option value="inner-solar">Inner Solar System</option>
+            <option value="bh-star">Black Hole + Star</option>
+            <option value="bh-planet">Supermassive BH + Planet</option>
+            <option value="binary-stars">Binary Stars</option>
+            <option value="three-body">Three-Body Problem</option>
+        </select>
+        <div id="bodyList"></div>
+        <button id="addBodyBtn">+ Add Celestial Body</button>
+        <button id="startBtn">&#9654; Start Simulation</button>
+        <button id="resetBtn">Reset</button>
+    </div>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        // ============ CONSTANTS ============
+        const G = 6.674e-11;
+        const C = 3e8;
+        let SCALE = 1e-6;
+        const MAX_PREDICTION_STEPS = 80;
+        let PREDICTION_DT_FACTOR = 400;
+        const MAX_TRAIL = 2000;
+
+        const BODY_COLORS = ['#4fc3f7','#ff7043','#66bb6a','#ab47bc','#ffa726','#ef5350','#26c6da','#d4e157','#ec407a','#8d6e63'];
+        let bodyCounter = 0;
+        let bodyConfigs = [];
+        let running = false;
+        let paused = false;
+        window.addEventListener('keydown', (e) => { if (e.code === 'Space' && running) { e.preventDefault(); paused = !paused; } });
+
+        // ============= THREE.JS SETUP =============
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(60, (window.innerWidth - 370) / window.innerHeight, 0.1, 200000);
+        camera.position.set(0, 400, 600);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth - 370, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        document.body.insertBefore(renderer.domElement, document.body.firstChild);
+
+        const camControls = new OrbitControls(camera, renderer.domElement);
+        camControls.enableDamping = true;
+
+        // ============= STARS =============
+        function createStars() {
+            const n = 8000;
+            const pos = new Float32Array(n * 3);
+            const col = new Float32Array(n * 3);
+            for (let i = 0; i < n; i++) {
+                const r = 8000 + Math.random() * 50000;
+                const th = Math.random() * Math.PI * 2;
+                const ph = Math.acos(2 * Math.random() - 1);
+                pos[i*3] = r*Math.sin(ph)*Math.cos(th);
+                pos[i*3+1] = r*Math.sin(ph)*Math.sin(th);
+                pos[i*3+2] = r*Math.cos(ph);
+                const b = 0.5 + Math.random()*0.5;
+                col[i*3] = b; col[i*3+1] = b; col[i*3+2] = b;
+            }
+            const g = new THREE.BufferGeometry();
+            g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+            scene.add(new THREE.Points(g, new THREE.PointsMaterial({ size: 1.5, vertexColors: true, sizeAttenuation: false })));
+        }
+        createStars();
+
+        scene.add(new THREE.AmbientLight(0x444444));
+        const dLight = new THREE.DirectionalLight(0xffffff, 1.2);
+        dLight.position.set(500, 300, 400);
+        scene.add(dLight);
+
+        // ============= GUI: BODY CONFIG =============
+        function defaultBody() {
+            const id = bodyCounter++;
+            return {
+                id,
+                name: `Body ${id + 1}`,
+                color: BODY_COLORS[id % BODY_COLORS.length],
+                mass: 5.972e24,
+                density: 5515,
+                posX: (id === 0 ? 0 : 3.844e8 * (id)),
+                posY: 0,
+                posZ: 0,
+                velX: 0,
+                velY: 0,
+                velZ: (id === 0 ? 0 : 1022),
+                accX: 0,
+                accY: 0,
+                accZ: 0,
+                fixed: id === 0,
+            };
+        }
+
+        function addBodyCard(cfg) {
+            bodyConfigs.push(cfg);
+            renderBodyList();
+        }
+
+        function renderBodyList() {
+            const list = document.getElementById('bodyList');
+            list.innerHTML = '';
+            bodyConfigs.forEach((cfg, idx) => {
+                const card = document.createElement('div');
+                card.className = 'body-card';
+                card.innerHTML = `
+                    <button class="remove-btn" data-idx="${idx}">&times;</button>
+                    <strong><span class="color-dot" style="background:${cfg.color}"></span>
+                    <input type="text" value="${cfg.name}" data-idx="${idx}" data-field="name"
+                        style="background:transparent;border:none;color:#fff;font-size:13px;font-weight:bold;width:140px;"></strong>
+                    <input type="color" value="${cfg.color}" data-idx="${idx}" data-field="color" title="Body color">
+                    <label>Mass (kg)</label>
+                    <input type="number" value="${cfg.mass}" data-idx="${idx}" data-field="mass" step="any">
+                    <label>Density (kg/m³) — high density → black hole</label>
+                    <input type="number" value="${cfg.density}" data-idx="${idx}" data-field="density" step="any">
+                    <label>Initial Position (m) — x, y, z</label>
+                    <div class="row">
+                        <div><input type="number" value="${cfg.posX}" data-idx="${idx}" data-field="posX" step="any" placeholder="x"></div>
+                        <div><input type="number" value="${cfg.posY}" data-idx="${idx}" data-field="posY" step="any" placeholder="y"></div>
+                        <div><input type="number" value="${cfg.posZ}" data-idx="${idx}" data-field="posZ" step="any" placeholder="z"></div>
+                    </div>
+                    <label>Initial Velocity (m/s) — x, y, z</label>
+                    <div class="row">
+                        <div><input type="number" value="${cfg.velX}" data-idx="${idx}" data-field="velX" step="any" placeholder="x"></div>
+                        <div><input type="number" value="${cfg.velY}" data-idx="${idx}" data-field="velY" step="any" placeholder="y"></div>
+                        <div><input type="number" value="${cfg.velZ}" data-idx="${idx}" data-field="velZ" step="any" placeholder="z"></div>
+                    </div>
+                    <label>Initial Acceleration (m/s²) — x, y, z</label>
+                    <div class="row">
+                        <div><input type="number" value="${cfg.accX}" data-idx="${idx}" data-field="accX" step="any" placeholder="x"></div>
+                        <div><input type="number" value="${cfg.accY}" data-idx="${idx}" data-field="accY" step="any" placeholder="y"></div>
+                        <div><input type="number" value="${cfg.accZ}" data-idx="${idx}" data-field="accZ" step="any" placeholder="z"></div>
+                    </div>
+                    <label>
+                        <input type="checkbox" data-idx="${idx}" data-field="fixed" ${cfg.fixed ? 'checked' : ''}>
+                        Fixed position (does not move)
+                    </label>
+                `;
+                list.appendChild(card);
+            });
+
+            // Wire events
+            list.querySelectorAll('input[data-field]').forEach(inp => {
+                inp.addEventListener('change', (e) => {
+                    const idx = parseInt(e.target.dataset.idx);
+                    const field = e.target.dataset.field;
+                    if (field === 'fixed') {
+                        bodyConfigs[idx][field] = e.target.checked;
+                    } else if (field === 'name' || field === 'color') {
+                        bodyConfigs[idx][field] = e.target.value;
+                    } else {
+                        bodyConfigs[idx][field] = parseFloat(e.target.value) || 0;
+                    }
+                    if (field === 'color') renderBodyList();
+                });
+            });
+            list.querySelectorAll('.remove-btn').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    const idx = parseInt(e.target.dataset.idx);
+                    bodyConfigs.splice(idx, 1);
+                    renderBodyList();
+                });
+            });
+        }
+
+        document.getElementById('addBodyBtn').addEventListener('click', () => {
+            addBodyCard(defaultBody());
+        });
+
+        // ============= TEMPLATES =============
+        const TEMPLATES = {
+            'earth-moon': [
+                { name: 'Earth', mass: 5.972e24, density: 5515, fixed: true, posX: 0, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 0, accX: 0, accY: 0, accZ: 0, color: '#4fc3f7' },
+                { name: 'Moon', mass: 7.342e22, density: 3344, fixed: false, posX: 3.844e8, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 1022, accX: 0, accY: 0, accZ: 0, color: '#cccccc' },
+            ],
+            'sun-earth': [
+                { name: 'Sun', mass: 1.989e30, density: 1408, fixed: true, posX: 0, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 0, accX: 0, accY: 0, accZ: 0, color: '#ffdd44' },
+                { name: 'Earth', mass: 5.972e24, density: 5515, fixed: false, posX: 1.496e11, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 29783, accX: 0, accY: 0, accZ: 0, color: '#4fc3f7' },
+            ],
+            'sun-earth-moon': [
+                { name: 'Sun', mass: 1.989e30, density: 1408, fixed: true, posX: 0, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 0, accX: 0, accY: 0, accZ: 0, color: '#ffdd44' },
+                { name: 'Earth', mass: 5.972e24, density: 5515, fixed: false, posX: 1.496e11, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 29783, accX: 0, accY: 0, accZ: 0, color: '#4fc3f7' },
+                { name: 'Moon', mass: 7.342e22, density: 3344, fixed: false, posX: 1.496e11 + 3.844e8, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 29783 + 1022, accX: 0, accY: 0, accZ: 0, color: '#cccccc' },
+            ],
+            'inner-solar': [
+                { name: 'Sun', mass: 1.989e30, density: 1408, fixed: true, posX: 0, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 0, accX: 0, accY: 0, accZ: 0, color: '#ffdd44' },
+                { name: 'Mercury', mass: 3.301e23, density: 5427, fixed: false, posX: 5.791e10, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 47362, accX: 0, accY: 0, accZ: 0, color: '#ab47bc' },
+                { name: 'Venus', mass: 4.867e24, density: 5243, fixed: false, posX: 1.082e11, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 35021, accX: 0, accY: 0, accZ: 0, color: '#ffa726' },
+                { name: 'Earth', mass: 5.972e24, density: 5515, fixed: false, posX: 1.496e11, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 29783, accX: 0, accY: 0, accZ: 0, color: '#4fc3f7' },
+                { name: 'Mars', mass: 6.417e23, density: 3933, fixed: false, posX: 2.279e11, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 24077, accX: 0, accY: 0, accZ: 0, color: '#ef5350' },
+            ],
+            'bh-star': [
+                { name: 'Black Hole', mass: 1.989e31, density: 1e19, fixed: true, posX: 0, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 0, accX: 0, accY: 0, accZ: 0, color: '#ff4400' },
+                { name: 'Star', mass: 3.978e30, density: 1408, fixed: false, posX: 5e10, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 51500, accX: 0, accY: 0, accZ: 0, color: '#ffdd44' },
+            ],
+            'bh-planet': [
+                { name: 'Sagittarius A*', mass: 8.26e36, density: 1e20, fixed: true, posX: 0, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 0, accX: 0, accY: 0, accZ: 0, color: '#ff2200' },
+                { name: 'Planet', mass: 1.898e27, density: 1326, fixed: false, posX: 1e13, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 2.35e7, accX: 0, accY: 0, accZ: 0, color: '#ffa726' },
+            ],
+            'binary-stars': [
+                { name: 'Star A', mass: 1.989e30, density: 1408, fixed: false, posX: -5e10, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: -25820, accX: 0, accY: 0, accZ: 0, color: '#ffdd44' },
+                { name: 'Star B', mass: 1.989e30, density: 1408, fixed: false, posX: 5e10, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 25820, accX: 0, accY: 0, accZ: 0, color: '#ff7043' },
+            ],
+            'three-body': [
+                { name: 'Star A', mass: 1.989e30, density: 1408, fixed: false, posX: -5e10, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: -20000, accX: 0, accY: 0, accZ: 0, color: '#ffdd44' },
+                { name: 'Star B', mass: 1.989e30, density: 1408, fixed: false, posX: 5e10, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 20000, accX: 0, accY: 0, accZ: 0, color: '#ff7043' },
+                { name: 'Star C', mass: 1.989e30, density: 1408, fixed: false, posX: 0, posY: 0, posZ: 8.66e10, velX: 20000, velY: 0, velZ: 0, accX: 0, accY: 0, accZ: 0, color: '#66bb6a' },
+            ],
+        };
+
+        function loadTemplate(key) {
+            bodyConfigs = [];
+            bodyCounter = 0;
+            const tpl = TEMPLATES[key];
+            if (!tpl) return;
+            tpl.forEach(t => {
+                const id = bodyCounter++;
+                bodyConfigs.push({ id, ...t });
+            });
+            renderBodyList();
+        }
+
+        document.getElementById('templateSelect').addEventListener('change', (e) => {
+            if (e.target.value) loadTemplate(e.target.value);
+        });
+
+        // Seed with Earth + Moon
+        loadTemplate('earth-moon');
+
+        // ============= SIMULATION OBJECTS =============
+        let bodies = [];           // runtime state
+        let bodyMeshes = [];
+        let trailData = [];
+        let predLines = [];
+
+        function schwarzschildRadius(mass) {
+            return 2 * G * mass / (C * C);
+        }
+
+        function isBlackHole(mass, density) {
+            if (density <= 0 || mass <= 0) return false;
+            const volume = mass / density;
+            const radius = Math.pow(3 * volume / (4 * Math.PI), 1 / 3);
+            const rs = schwarzschildRadius(mass);
+            return radius <= rs;
+        }
+
+        function bodyRadius(mass, density) {
+            if (density <= 0) return 1e6;
+            const volume = mass / density;
+            return Math.pow(3 * volume / (4 * Math.PI), 1 / 3);
+        }
+
+        // ============ SPACETIME DISTORTION GRID ============
+        let gridLines = [];
+        let gridCoords = [];
+        let GRID_PTS = 0;
+
+        function buildDynGrid() {
+            // Remove old grid
+            gridLines.forEach(l => scene.remove(l));
+            gridLines = []; gridCoords = [];
+
+            // Grid sized relative to the scene (SCALE sets 400 units = maxDist)
+            const GRID_INNER = 600;
+            const GRID_OUTER = 50000;
+            const N_INNER = 500;
+            const N_OUTER = 30;
+
+            const coords = [];
+            for (let i = 0; i <= N_INNER; i++) {
+                coords.push(-GRID_INNER + (2 * GRID_INNER / N_INNER) * i);
+            }
+            for (let i = 1; i <= N_OUTER / 2; i++) {
+                const t = i / (N_OUTER / 2);
+                const ratio = GRID_OUTER / GRID_INNER;
+                const v = GRID_INNER * Math.pow(ratio, t);
+                coords.push(v);
+                coords.unshift(-v);
+            }
+            coords.sort((a, b) => a - b);
+            gridCoords = coords;
+            GRID_PTS = coords.length;
+
+            const material = new THREE.LineBasicMaterial({ color: 0x223355, transparent: true, opacity: 0.35 });
+            for (let i = 0; i < GRID_PTS; i++) {
+                const v = coords[i];
+                const pts1 = [];
+                for (let j = 0; j < GRID_PTS; j++) pts1.push(new THREE.Vector3(coords[j], 0, v));
+                const l1 = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts1), material);
+                scene.add(l1); gridLines.push(l1);
+                const pts2 = [];
+                for (let j = 0; j < GRID_PTS; j++) pts2.push(new THREE.Vector3(v, 0, coords[j]));
+                const l2 = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts2), material);
+                scene.add(l2); gridLines.push(l2);
+            }
+        }
+
+        function computeWellDyn(x, z, cx, cz, depth, width) {
+            const dx = x - cx, dz = z - cz;
+            const r = Math.sqrt(dx * dx + dz * dz);
+            return -depth * width / (r + width);
+        }
+
+        // Gravitational wave ripple
+        let showGW = false;
+        let gwTime = 0;
+        document.getElementById('showGW').addEventListener('change', (e) => { showGW = e.target.checked; });
+
+        function computeGWRipple(x, z, comX, comZ, frequency, amplitude) {
+            if (!showGW || frequency < 0.001 || amplitude < 0.01) return 0;
+            const dx = x - comX, dz = z - comZ;
+            const r = Math.sqrt(dx * dx + dz * dz);
+            const waveSpeed = 80;
+            const k = 2 * Math.PI * frequency / waveSpeed;
+            const phase = k * r - 2 * Math.PI * frequency * gwTime;
+            const decay = amplitude / (1 + r * 0.003);
+            return decay * Math.sin(phase);
+        }
+
+        function updateDynGrid() {
+            if (gridLines.length === 0) return;
+            // Compute well params per body relative to mass
+            const masses = bodies.map(b => b.mass);
+            const maxMass = Math.max(...masses);
+            const wellParams = bodies.map(b => {
+                const mRatio = b.mass / maxMass;
+                const depth = 10 + mRatio * 90; // 10-100
+                const width = 5 + mRatio * 30;  // 5-35
+                return { sx: b.pos.x * SCALE, sz: b.pos.z * SCALE, depth, width, mass: b.mass };
+            });
+
+            // GW: compute center of mass and orbital frequency for wave emission
+            let gwCX = 0, gwCZ = 0, totalMass = 0;
+            for (const w of wellParams) { gwCX += w.sx * w.mass; gwCZ += w.sz * w.mass; totalMass += w.mass; }
+            gwCX /= totalMass; gwCZ /= totalMass;
+            // GW amplitude scales with mass asymmetry and proximity
+            let gwFreq = 0, gwAmp = 0;
+            if (showGW && wellParams.length >= 2) {
+                // Use the two most massive bodies for GW frequency estimate
+                const sorted = [...wellParams].sort((a, b) => b.mass - a.mass);
+                const dx = sorted[0].sx - sorted[1].sx, dz = sorted[0].sz - sorted[1].sz;
+                const sep = Math.sqrt(dx * dx + dz * dz);
+                if (sep > 1) {
+                    gwFreq = 80 / (sep * 2); // wave frequency from orbital separation
+                    gwAmp = Math.min(8, 2000 / sep); // amplitude inversely proportional to separation
+                }
+            }
+
+            let lineIdx = 0;
+            for (let i = 0; i < GRID_PTS; i++) {
+                const v = gridCoords[i];
+                const a1 = gridLines[lineIdx].geometry.attributes.position.array;
+                for (let j = 0; j < GRID_PTS; j++) {
+                    const x0 = gridCoords[j];
+                    let y = 0;
+                    for (const w of wellParams) y += computeWellDyn(x0, v, w.sx, w.sz, w.depth, w.width);
+                    y += computeGWRipple(x0, v, gwCX, gwCZ, gwFreq, gwAmp);
+                    a1[j * 3] = x0;
+                    a1[j * 3 + 1] = y;
+                    a1[j * 3 + 2] = v;
+                }
+                gridLines[lineIdx].geometry.attributes.position.needsUpdate = true;
+                lineIdx++;
+                const a2 = gridLines[lineIdx].geometry.attributes.position.array;
+                for (let j = 0; j < GRID_PTS; j++) {
+                    const z0 = gridCoords[j];
+                    let y = 0;
+                    for (const w of wellParams) y += computeWellDyn(v, z0, w.sx, w.sz, w.depth, w.width);
+                    y += computeGWRipple(v, z0, gwCX, gwCZ, gwFreq, gwAmp);
+                    a2[j * 3] = v;
+                    a2[j * 3 + 1] = y;
+                    a2[j * 3 + 2] = z0;
+                }
+                gridLines[lineIdx].geometry.attributes.position.needsUpdate = true;
+                lineIdx++;
+            }
+        }
+
+        function initSimulation() {
+            // Clear old meshes
+            bodyMeshes.forEach(m => { scene.remove(m); if(m.children) m.children.forEach(c=>scene.remove(c)); });
+            trailData.forEach(t => scene.remove(t.line));
+            predLines.forEach(p => scene.remove(p));
+            bodyMeshes = []; trailData = []; predLines = []; bodies = [];
+
+            // Compute log-scale display radii so bodies are visually proportional
+            const MIN_DISPLAY = 2, MAX_DISPLAY = 15;
+            const physRadii = bodyConfigs.map(cfg => {
+                const bh = isBlackHole(cfg.mass, cfg.density);
+                return bh ? schwarzschildRadius(cfg.mass) : bodyRadius(cfg.mass, cfg.density);
+            });
+            const logRadii = physRadii.map(r => Math.log10(Math.max(r, 1)));
+            const logMin = Math.min(...logRadii);
+            const logMax = Math.max(...logRadii);
+            const logRange = logMax - logMin || 1;
+
+            bodyConfigs.forEach((cfg, i) => {
+                const bh = isBlackHole(cfg.mass, cfg.density);
+                const rs = schwarzschildRadius(cfg.mass);
+                const rPhysical = bodyRadius(cfg.mass, cfg.density);
+                let displayRadius;
+                if (bh) {
+                    const t = (logRadii[i] - logMin) / logRange;
+                    displayRadius = Math.max(MIN_DISPLAY + Math.pow(t, 0.4) * (MAX_DISPLAY - MIN_DISPLAY), 3);
+                } else {
+                    const t = (logRadii[i] - logMin) / logRange;
+                    displayRadius = MIN_DISPLAY + Math.pow(t, 0.4) * (MAX_DISPLAY - MIN_DISPLAY);
+                }
+
+                // Create mesh
+                let mesh;
+                const color = new THREE.Color(cfg.color);
+                if (bh) {
+                    // Black hole: dark sphere + accretion disk ring
+                    const coreGeom = new THREE.SphereGeometry(displayRadius, 32, 32);
+                    const coreMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+                    mesh = new THREE.Mesh(coreGeom, coreMat);
+                    // Event horizon glow
+                    const glowGeom = new THREE.SphereGeometry(displayRadius * 1.15, 32, 32);
+                    const glowMat = new THREE.MeshBasicMaterial({ color: 0xff4400, transparent: true, opacity: 0.3 });
+                    const glow = new THREE.Mesh(glowGeom, glowMat);
+                    mesh.add(glow);
+                    // Accretion ring
+                    const ringGeom = new THREE.RingGeometry(displayRadius * 1.5, displayRadius * 3, 64);
+                    const ringMat = new THREE.MeshBasicMaterial({ color: 0xff6600, side: THREE.DoubleSide, transparent: true, opacity: 0.5 });
+                    const ring = new THREE.Mesh(ringGeom, ringMat);
+                    ring.rotation.x = Math.PI / 2;
+                    mesh.add(ring);
+                } else {
+                    const geom = new THREE.SphereGeometry(displayRadius, 32, 32);
+                    const mat = new THREE.MeshPhongMaterial({ color, emissive: color.clone().multiplyScalar(0.15), shininess: 20 });
+                    mesh = new THREE.Mesh(geom, mat);
+                }
+                const sPos = new THREE.Vector3(cfg.posX, cfg.posY, cfg.posZ);
+                mesh.position.copy(sPos.clone().multiplyScalar(SCALE));
+                scene.add(mesh);
+                bodyMeshes.push(mesh);
+
+                // Trail
+                const tPos = new Float32Array(MAX_TRAIL * 3);
+                const tGeom = new THREE.BufferGeometry();
+                tGeom.setAttribute('position', new THREE.BufferAttribute(tPos, 3));
+                tGeom.setDrawRange(0, 0);
+                const tMat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.35 });
+                const tLine = new THREE.Line(tGeom, tMat);
+                scene.add(tLine);
+                trailData.push({ geom: tGeom, line: tLine, index: 0, count: 0 });
+
+                // Prediction line
+                const pPos = new Float32Array(MAX_PREDICTION_STEPS * 3);
+                const pGeom = new THREE.BufferGeometry();
+                pGeom.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+                pGeom.setDrawRange(0, 0);
+                const pMat = new THREE.LineDashedMaterial({ color: 0xffff00, dashSize: 3, gapSize: 2, transparent: true, opacity: 0.6 });
+                const pLine = new THREE.Line(pGeom, pMat);
+                scene.add(pLine);
+                predLines.push(pLine);
+
+                bodies.push({
+                    name: cfg.name,
+                    color: cfg.color,
+                    mass: cfg.mass,
+                    density: cfg.density,
+                    pos: new THREE.Vector3(cfg.posX, cfg.posY, cfg.posZ),
+                    vel: new THREE.Vector3(cfg.velX, cfg.velY, cfg.velZ),
+                    acc: new THREE.Vector3(cfg.accX, cfg.accY, cfg.accZ),
+                    fixed: cfg.fixed,
+                    isBlackHole: bh,
+                    schwarzschildRadius: rs,
+                    displayRadius,
+                    properTime: 0,
+                });
+            });
+        }
+
+        // ============= N-BODY PHYSICS =============
+        function computeGravAccel(targetPos, bodies, skipIndex) {
+            const acc = new THREE.Vector3();
+            for (let j = 0; j < bodies.length; j++) {
+                if (j === skipIndex) continue;
+                const diff = new THREE.Vector3().subVectors(bodies[j].pos, targetPos);
+                const r = diff.length();
+                if (r < 1) continue;
+                const a = G * bodies[j].mass / (r * r);
+                acc.add(diff.normalize().multiplyScalar(a));
+            }
+            return acc;
+        }
+
+        function stepPhysics(dt) {
+            // Velocity Verlet for N-body
+            const accels = bodies.map((b, i) => {
+                const grav = computeGravAccel(b.pos, bodies, i);
+                grav.add(b.acc); // user-defined constant accel
+                return grav;
+            });
+
+            bodies.forEach((b, i) => {
+                if (b.fixed) return;
+                b.vel.add(accels[i].clone().multiplyScalar(dt / 2));
+                b.pos.add(b.vel.clone().multiplyScalar(dt));
+            });
+
+            const newAccels = bodies.map((b, i) => {
+                const grav = computeGravAccel(b.pos, bodies, i);
+                grav.add(b.acc);
+                return grav;
+            });
+
+            bodies.forEach((b, i) => {
+                if (b.fixed) return;
+                b.vel.add(newAccels[i].clone().multiplyScalar(dt / 2));
+            });
+
+            // Accumulate proper time per body using gravitational time dilation
+            bodies.forEach((b, i) => {
+                const td = gravitationalTimeDilation(b.pos, bodies, i);
+                b.properTime += dt * td;
+            });
+        }
+
+        // ============= PREDICTION =============
+        function computePredictions() {
+            // Run ONE shared forward simulation for all bodies
+            const simBodies = bodies.map(b => ({ pos: b.pos.clone(), vel: b.vel.clone(), mass: b.mass, fixed: b.fixed, acc: b.acc.clone() }));
+            const pdt = PREDICTION_DT_FACTOR;
+            const PRED_SUBSTEPS = 2;
+            const subDt = pdt / PRED_SUBSTEPS;
+
+            // Get attribute arrays
+            const attrs = bodies.map((_, i) => predLines[i].geometry.attributes.position);
+
+            function predGravity(sb, si) {
+                const grav = new THREE.Vector3();
+                for (let sj = 0; sj < simBodies.length; sj++) {
+                    if (si === sj) continue;
+                    const diff = new THREE.Vector3().subVectors(simBodies[sj].pos, sb.pos);
+                    const r = diff.length();
+                    if (r < 1) continue;
+                    grav.add(diff.normalize().multiplyScalar(G * simBodies[sj].mass / (r * r)));
+                }
+                grav.add(sb.acc);
+                return grav;
+            }
+
+            for (let s = 0; s < MAX_PREDICTION_STEPS; s++) {
+                for (let sub = 0; sub < PRED_SUBSTEPS; sub++) {
+                    const accs = simBodies.map((sb, si) => predGravity(sb, si));
+                    simBodies.forEach((sb, si) => {
+                        if (sb.fixed) return;
+                        sb.vel.add(accs[si].clone().multiplyScalar(subDt / 2));
+                        sb.pos.add(sb.vel.clone().multiplyScalar(subDt));
+                    });
+                    const newAccs = simBodies.map((sb, si) => predGravity(sb, si));
+                    simBodies.forEach((sb, si) => {
+                        if (sb.fixed) return;
+                        sb.vel.add(newAccs[si].clone().multiplyScalar(subDt / 2));
+                    });
+                }
+
+                // Record each body's predicted position from the shared sim
+                simBodies.forEach((sb, i) => {
+                    attrs[i].array[s * 3] = sb.pos.x * SCALE;
+                    attrs[i].array[s * 3 + 1] = 0;
+                    attrs[i].array[s * 3 + 2] = sb.pos.z * SCALE;
+                });
+            }
+
+            bodies.forEach((b, i) => {
+                attrs[i].needsUpdate = true;
+                if (b.fixed) {
+                    predLines[i].geometry.setDrawRange(0, 0);
+                } else {
+                    predLines[i].geometry.setDrawRange(0, MAX_PREDICTION_STEPS);
+                    predLines[i].computeLineDistances();
+                }
+            });
+        }
+
+        // ============= TIME DILATION =============
+        function gravitationalTimeDilation(pos, bodies, selfIdx) {
+            let potential = 0;
+            for (let j = 0; j < bodies.length; j++) {
+                if (j === selfIdx) continue;
+                const r = new THREE.Vector3().subVectors(pos, bodies[j].pos).length();
+                if (r < 1) continue;
+                potential += G * bodies[j].mass / r;
+            }
+            // Approximate: sqrt(1 - 2*Phi/c^2)
+            const ratio = 2 * potential / (C * C);
+            if (ratio >= 1) return 0;
+            return Math.sqrt(1 - ratio);
+        }
+
+        // ============= UI =============
+        let userTimeScale = 10;
+        let maxTrailLen = 800;
+        let simulationTime = 0;
+
+        // Auto-compute scale and camera from body positions
+        function autoFitCamera() {
+            let maxDist = 0;
+            bodyConfigs.forEach(cfg => {
+                const d = Math.sqrt(cfg.posX * cfg.posX + cfg.posY * cfg.posY + cfg.posZ * cfg.posZ);
+                if (d > maxDist) maxDist = d;
+            });
+            if (maxDist < 1) maxDist = 1e8;
+            SCALE = 400 / maxDist;
+            PREDICTION_DT_FACTOR = Math.max(10, maxDist / 1e6);
+            // Cap prediction step to smallest orbital timescale (multi-scale stability)
+            for (let i = 0; i < bodyConfigs.length; i++) {
+                for (let j = i + 1; j < bodyConfigs.length; j++) {
+                    const dx = bodyConfigs[i].posX - bodyConfigs[j].posX;
+                    const dy = bodyConfigs[i].posY - bodyConfigs[j].posY;
+                    const dz = bodyConfigs[i].posZ - bodyConfigs[j].posZ;
+                    const sep = Math.sqrt(dx*dx + dy*dy + dz*dz);
+                    if (sep < 1) continue;
+                    const mT = bodyConfigs[i].mass + bodyConfigs[j].mass;
+                    const T = 2 * Math.PI * Math.sqrt(sep*sep*sep / (G * mT));
+                    PREDICTION_DT_FACTOR = Math.min(PREDICTION_DT_FACTOR, T * 0.005);
+                }
+            }
+            camera.position.set(0, maxDist * SCALE * 0.8, maxDist * SCALE * 1.2);
+            camera.lookAt(0, 0, 0);
+            camControls.target.set(0, 0, 0);
+            camera.near = maxDist * SCALE * 0.0001;
+            camera.far = maxDist * SCALE * 500;
+            camera.updateProjectionMatrix();
+        }
+
+        document.getElementById('startBtn').addEventListener('click', () => {
+            if (bodyConfigs.length < 1) return;
+            autoFitCamera();
+            buildDynGrid();
+            initSimulation();
+            running = true;
+            simulationTime = 0;
+            document.getElementById('simControls').style.display = 'block';
+            document.getElementById('sidebar').style.display = 'none';
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+        });
+
+        document.getElementById('resetBtn').addEventListener('click', () => {
+            running = false;
+            bodyMeshes.forEach(m => scene.remove(m));
+            trailData.forEach(t => scene.remove(t.line));
+            predLines.forEach(p => scene.remove(p));
+            bodyMeshes = []; trailData = []; predLines = []; bodies = [];
+            document.getElementById('simControls').style.display = 'none';
+            document.getElementById('sidebar').style.display = 'block';
+            renderer.setSize(window.innerWidth - 370, window.innerHeight);
+            camera.aspect = (window.innerWidth - 370) / window.innerHeight;
+            camera.updateProjectionMatrix();
+            document.getElementById('bodyInfo').innerHTML = '';
+        });
+
+        document.getElementById('timeScale').addEventListener('input', (e) => {
+            userTimeScale = parseFloat(e.target.value);
+            document.getElementById('tsVal').textContent = userTimeScale.toFixed(1) + 'x';
+        });
+        document.getElementById('trailLen').addEventListener('input', (e) => {
+            maxTrailLen = parseInt(e.target.value);
+            document.getElementById('tlVal').textContent = maxTrailLen;
+        });
+
+        let realSizeMode = false;
+        document.getElementById('realSize').addEventListener('change', (e) => {
+            realSizeMode = e.target.checked;
+            if (!running) return;
+            // Collect physical radii for proportional scaling
+            const physR = bodies.map(b => bodyRadius(b.mass, b.density));
+            const maxR = Math.max(...physR);
+            bodies.forEach((b, i) => {
+                let newDisplayR;
+                if (realSizeMode) {
+                    // True linear proportions: largest body = 15, rest proportional
+                    newDisplayR = (physR[i] / maxR) * 15;
+                    if (newDisplayR < 0.3) newDisplayR = 0.3;
+                } else {
+                    // Restore log-scale enhanced sizes (power curve for contrast)
+                    const logRadii = physR.map(r => Math.log10(Math.max(r, 1)));
+                    const logMin = Math.min(...logRadii);
+                    const logMax = Math.max(...logRadii);
+                    const logRange = logMax - logMin || 1;
+                    const t = (logRadii[i] - logMin) / logRange;
+                    const tp = Math.pow(t, 0.4);
+                    newDisplayR = b.isBlackHole ? Math.max(2 + tp * 13, 3) : 2 + tp * 13;
+                }
+                const ratio = newDisplayR / b.displayRadius;
+                bodyMeshes[i].scale.setScalar(ratio);
+                b._scaleRatio = ratio;
+            });
+        });
+
+        // ============= ANIMATION =============
+        const clock = new THREE.Clock();
+        let predTimer = 0;
+        let dynGridTimer = 0;
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const rawDelta = clock.getDelta();
+            const delta = Math.min(rawDelta, 0.1); // cap to prevent explosion on tab unfocus
+            camControls.update();
+
+            if (running && !paused && bodies.length > 0) {
+                const physicsDt = delta * userTimeScale * 3600;
+                const steps = 10;
+                for (let i = 0; i < steps; i++) stepPhysics(physicsDt / steps);
+                simulationTime += physicsDt;
+                gwTime += delta;
+
+                // Update visuals
+                bodies.forEach((b, i) => {
+                    const sx = b.pos.x * SCALE;
+                    const sy = b.pos.y * SCALE;
+                    const sz = b.pos.z * SCALE;
+                    bodyMeshes[i].position.set(sx, 0, sz);
+
+                    // Trail
+                    const td = trailData[i];
+                    const ta = td.geom.attributes.position;
+                    ta.array[td.index * 3] = sx;
+                    ta.array[td.index * 3 + 1] = 0;
+                    ta.array[td.index * 3 + 2] = sz;
+                    ta.needsUpdate = true;
+                    td.index = (td.index + 1) % MAX_TRAIL;
+                    td.count = Math.min(td.count + 1, MAX_TRAIL);
+                    const drawLen = Math.min(td.count, maxTrailLen);
+                    td.geom.setDrawRange(0, drawLen);
+                });
+
+                // Update spacetime grid
+                updateDynGrid();
+
+                // Predictions
+                predTimer += delta;
+                if (predTimer > 0.5) {
+                    computePredictions();
+                    predTimer = 0;
+                }
+
+                // Info panel
+                let html = `<h3>Simulation — ${(simulationTime / 86400).toFixed(1)} days</h3>`;
+                bodies.forEach((b, i) => {
+                    const td = gravitationalTimeDilation(b.pos, bodies, i);
+                    html += `<p style="color:${b.color};font-weight:bold;">${b.name}${b.isBlackHole ? ' [BLACK HOLE]' : ''}${b.fixed ? ' (fixed)' : ''}</p>`;
+                    html += `<p>Vel: ${b.vel.length().toFixed(1)} m/s</p>`;
+                    html += `<p>Time dilation: ${td.toFixed(12)}</p>`;
+                    html += `<p>Relative time: ${(b.properTime / 86400).toFixed(3)} days</p>`;
+                    if (b.isBlackHole) {
+                        html += `<p class="bh-warning">Schwarzschild radius: ${(b.schwarzschildRadius/1000).toFixed(1)} km</p>`;
+                    }
+                    if (realSizeMode) {
+                        const rPhys = bodyRadius(b.mass, b.density);
+                        const rScreen = rPhys * SCALE;
+                        html += `<p style="color:#aaa;font-size:11px;">Real radius: ${rPhys > 1e6 ? (rPhys/1000).toExponential(2)+' km' : rPhys.toExponential(2)+' m'} → ${rScreen.toFixed(4)} screen units</p>`;
+                    }
+                });
+                document.getElementById('bodyInfo').innerHTML = html;
+            }
+
+            renderer.render(scene, camera);
+        }
+        animate();
+
+        window.addEventListener('resize', () => {
+            const w = running ? window.innerWidth : (window.innerWidth - 370);
+            camera.aspect = w / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(w, window.innerHeight);
+        });
+    </script>
+</body>
+</html>

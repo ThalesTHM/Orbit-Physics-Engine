@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Elliptical Orbit — Supermassive Black Hole + Star</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { overflow: hidden; background: #000; font-family: 'Segoe UI', sans-serif; }
+        canvas { display: block; }
+        #info {
+            position: absolute; top: 10px; left: 10px; color: #fff;
+            background: rgba(0,0,0,0.78); padding: 15px; border-radius: 8px;
+            font-size: 13px; min-width: 300px; pointer-events: none;
+        }
+        #info h2 { margin-bottom: 8px; font-size: 16px; color: #ff6600; }
+        #info p { margin: 3px 0; }
+        .bh-label { color: #ff4400; font-weight: bold; }
+        .star-label { color: #ffcc00; font-weight: bold; }
+        #controls {
+            position: absolute; bottom: 10px; left: 10px; color: #fff;
+            background: rgba(0,0,0,0.7); padding: 12px; border-radius: 8px; font-size: 13px;
+        }
+        #controls label { margin-right: 14px; display: inline-block; margin-bottom: 4px; }
+        .legend {
+            position: absolute; top: 10px; right: 10px; color: #fff;
+            background: rgba(0,0,0,0.7); padding: 12px; border-radius: 8px; font-size: 13px;
+        }
+        .legend span { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+    </style>
+</head>
+<body>
+    <div id="info">
+        <h2>Elliptical Orbit — Supermassive BH + Star</h2>
+        <p>The black hole is so massive it stays effectively fixed.</p>
+        <hr style="border-color:#333;margin:8px 0;">
+        <p class="bh-label" id="bhInfo">Black Hole: —</p>
+        <p id="bhRS">Schwarzschild Radius: —</p>
+        <hr style="border-color:#333;margin:8px 0;">
+        <p class="star-label" id="starInfo">Star: —</p>
+        <p id="starVel">Star velocity: —</p>
+        <p id="starDist">Distance to BH: —</p>
+        <p id="starTD">Star time dilation: —</p>
+        <p id="starClock">Star proper time: —</p>
+        <hr style="border-color:#333;margin:8px 0;">
+        <p id="simTime">Simulation time: 0 days</p>
+        <p id="periapsis">Periapsis: —</p>
+        <p id="apoapsis">Apoapsis: —</p>
+    </div>
+    <div class="legend">
+        <p><span style="background:#111;border:2px solid #ff4400;"></span>Supermassive BH (fixed)</p>
+        <p><span style="background:#ffcc00"></span>Star</p>
+        <p style="color:#ff0;margin-top:4px">— Trajectory prediction</p>
+        <p style="color:#4466ff;margin-top:2px">— Orbital trail</p>
+        <p style="color:#446;margin-top:2px">Grid: Spacetime distortion</p>
+    </div>
+    <div id="controls">
+        <label>Time Speed: <input type="range" id="timeScale" min="0.1" max="100" step="0.1" value="15">
+        <span id="tsVal">15x</span></label>
+        <label>Trail: <input type="range" id="trailLen" min="100" max="5000" step="100" value="2000">
+        <span id="tlVal">2000</span></label>
+        <br>
+        <label><input type="checkbox" id="showGrid" checked> Spacetime distortion grid</label>
+    </div>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        // ============ CONSTANTS ============
+        const G = 6.674e-11;
+        const C = 3e8;
+        const SCALE = 1e-8;
+        const MAX_PREDICTION_STEPS = 800;
+        const PREDICTION_DT_FACTOR = 80;
+        const MAX_TRAIL = 5000;
+
+        // Supermassive black hole — 1000 solar masses (fixed)
+        const SOLAR_MASS = 1.989e30;
+        const BH_MASS = 1000 * SOLAR_MASS;
+        const STAR_MASS = 2 * SOLAR_MASS;
+        const STAR_RADIUS = 2 * 6.957e8;
+
+        const BH_SCHWARZSCHILD = 2 * G * BH_MASS / (C * C);
+
+        // Elliptical orbit: periapsis at 3e10 m, eccentricity ~0.6
+        const PERIAPSIS = 3e10;
+        const ECCENTRICITY = 0.6;
+        const SEMI_MAJOR = PERIAPSIS / (1 - ECCENTRICITY);
+        const APOAPSIS = SEMI_MAJOR * (1 + ECCENTRICITY);
+        // Vis-viva at periapsis: v = sqrt(G*M*(2/r - 1/a))
+        const V_PERIAPSIS = Math.sqrt(G * BH_MASS * (2 / PERIAPSIS - 1 / SEMI_MAJOR));
+
+        // ============ SCENE ============
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.01, 5000000);
+        camera.position.set(0, 600, 900);
+        const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        document.body.appendChild(renderer.domElement);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+
+        // ============ STARS BACKGROUND ============
+        function createStars() {
+            const n = 10000;
+            const pos = new Float32Array(n * 3);
+            const col = new Float32Array(n * 3);
+            for (let i = 0; i < n; i++) {
+                const r = 10000 + Math.random() * 80000;
+                const th = Math.random() * Math.PI * 2;
+                const ph = Math.acos(2 * Math.random() - 1);
+                pos[i*3] = r*Math.sin(ph)*Math.cos(th);
+                pos[i*3+1] = r*Math.sin(ph)*Math.sin(th);
+                pos[i*3+2] = r*Math.cos(ph);
+                const b = 0.4 + Math.random() * 0.6;
+                col[i*3] = b; col[i*3+1] = b; col[i*3+2] = b;
+            }
+            const g = new THREE.BufferGeometry();
+            g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+            scene.add(new THREE.Points(g, new THREE.PointsMaterial({ size: 1.5, vertexColors: true, sizeAttenuation: false })));
+        }
+        createStars();
+        scene.add(new THREE.AmbientLight(0x333333));
+
+        // ============ BLACK HOLE (at origin, fixed) ============
+        const bhDisplayR = Math.max(BH_SCHWARZSCHILD * SCALE, 10);
+        const bhCore = new THREE.Mesh(
+            new THREE.SphereGeometry(bhDisplayR, 64, 64),
+            new THREE.MeshBasicMaterial({ color: 0x000000 })
+        );
+        scene.add(bhCore);
+
+        // Event horizon glow
+        bhCore.add(new THREE.Mesh(
+            new THREE.SphereGeometry(bhDisplayR * 1.2, 64, 64),
+            new THREE.MeshBasicMaterial({ color: 0xff2200, transparent: true, opacity: 0.2 })
+        ));
+
+        // Accretion disk
+        const disk = new THREE.Mesh(
+            new THREE.RingGeometry(bhDisplayR * 1.5, bhDisplayR * 5, 128),
+            new THREE.MeshBasicMaterial({ color: 0xff6600, side: THREE.DoubleSide, transparent: true, opacity: 0.4 })
+        );
+        disk.rotation.x = Math.PI / 2;
+        bhCore.add(disk);
+
+        // Photon ring
+        const photonRing = new THREE.Mesh(
+            new THREE.RingGeometry(bhDisplayR * 1.15, bhDisplayR * 1.4, 128),
+            new THREE.MeshBasicMaterial({ color: 0xffaa00, side: THREE.DoubleSide, transparent: true, opacity: 0.55 })
+        );
+        photonRing.rotation.x = Math.PI / 2;
+        bhCore.add(photonRing);
+
+        // ============ STAR ============
+        const starDisplayR = Math.max(STAR_RADIUS * SCALE, 7);
+        const starMesh = new THREE.Mesh(
+            new THREE.SphereGeometry(starDisplayR, 48, 48),
+            new THREE.MeshBasicMaterial({ color: 0xffdd44 })
+        );
+        scene.add(starMesh);
+        starMesh.add(new THREE.Mesh(
+            new THREE.SphereGeometry(starDisplayR * 1.3, 48, 48),
+            new THREE.MeshBasicMaterial({ color: 0xffaa00, transparent: true, opacity: 0.15 })
+        ));
+        const starLight = new THREE.PointLight(0xffcc44, 2, 8000);
+        starMesh.add(starLight);
+
+        // ============ TRAIL ============
+        const trailArr = new Float32Array(MAX_TRAIL * 3);
+        const trailGeom = new THREE.BufferGeometry();
+        trailGeom.setAttribute('position', new THREE.BufferAttribute(trailArr, 3));
+        trailGeom.setDrawRange(0, 0);
+        const trailLine = new THREE.Line(trailGeom, new THREE.LineBasicMaterial({ color: 0x4466ff, transparent: true, opacity: 0.4 }));
+        scene.add(trailLine);
+        let trailIdx = 0, trailCount = 0;
+
+        // ============ PREDICTION LINE ============
+        const predArr = new Float32Array(MAX_PREDICTION_STEPS * 3);
+        const predGeom = new THREE.BufferGeometry();
+        predGeom.setAttribute('position', new THREE.BufferAttribute(predArr, 3));
+        predGeom.setDrawRange(0, 0);
+        const predLine = new THREE.Line(predGeom, new THREE.LineDashedMaterial({
+            color: 0xffff00, dashSize: 4, gapSize: 2, transparent: true, opacity: 0.65
+        }));
+        scene.add(predLine);
+
+        // ============ SPACETIME DISTORTION GRID ============
+        const ORBIT_EXTENT = APOAPSIS * SCALE * 1.8;
+        const GRID_INNER = ORBIT_EXTENT * 1.5;
+        const GRID_OUTER = ORBIT_EXTENT * 500;  // truly unreachable
+        const N_INNER = 1000;
+        const N_OUTER = 100;
+        // Visual warp parameters (screen-space, not physics-based)
+        const WELL_DEPTH_BH = ORBIT_EXTENT * 0.25;
+        const WELL_WIDTH_BH = ORBIT_EXTENT * 0.08;
+        const WELL_DEPTH_STAR = ORBIT_EXTENT * 0.035;
+        const WELL_WIDTH_STAR = 20;
+        let gridLines = [];
+        let gridCoords = [];
+        let showGrid = true;
+
+        function buildGridCoords() {
+            const coords = [];
+            for (let i = 0; i <= N_INNER; i++) {
+                coords.push(-GRID_INNER + (2 * GRID_INNER / N_INNER) * i);
+            }
+            for (let i = 1; i <= N_OUTER / 2; i++) {
+                const t = i / (N_OUTER / 2);
+                const ratio = GRID_OUTER / GRID_INNER;
+                const v = GRID_INNER * Math.pow(ratio, t);
+                coords.push(v);
+                coords.unshift(-v);
+            }
+            coords.sort((a, b) => a - b);
+            return coords;
+        }
+        gridCoords = buildGridCoords();
+        const GRID_PTS = gridCoords.length;
+
+        function createGrid() {
+            const material = new THREE.LineBasicMaterial({ color: 0x223355, transparent: true, opacity: 0.35 });
+            for (let i = 0; i < GRID_PTS; i++) {
+                const v = gridCoords[i];
+                const pts1 = [];
+                for (let j = 0; j < GRID_PTS; j++) {
+                    pts1.push(new THREE.Vector3(gridCoords[j], 0, v));
+                }
+                const l1 = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts1), material);
+                scene.add(l1); gridLines.push(l1);
+                const pts2 = [];
+                for (let j = 0; j < GRID_PTS; j++) {
+                    pts2.push(new THREE.Vector3(v, 0, gridCoords[j]));
+                }
+                const l2 = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts2), material);
+                scene.add(l2); gridLines.push(l2);
+            }
+        }
+        createGrid();
+
+        // Visual well: smooth funnel shape
+        function computeWell(x, z, cx, cz, depth, width) {
+            const dx = x - cx, dz = z - cz;
+            const r = Math.sqrt(dx * dx + dz * dz);
+            return -depth * width / (r + width);
+        }
+
+        function gridYAt(x, z, starSX, starSZ) {
+            let y = 0;
+            y += computeWell(x, z, 0, 0, WELL_DEPTH_BH, WELL_WIDTH_BH);
+            y += computeWell(x, z, starSX, starSZ, WELL_DEPTH_STAR, WELL_WIDTH_STAR);
+            return y;
+        }
+
+        function updateGrid(starSX, starSZ) {
+            let lineIdx = 0;
+            for (let i = 0; i < GRID_PTS; i++) {
+                const v = gridCoords[i];
+                const a1 = gridLines[lineIdx].geometry.attributes.position.array;
+                for (let j = 0; j < GRID_PTS; j++) {
+                    const x0 = gridCoords[j];
+                    a1[j * 3] = x0;
+                    a1[j * 3 + 1] = gridYAt(x0, v, starSX, starSZ);
+                    a1[j * 3 + 2] = v;
+                }
+                gridLines[lineIdx].geometry.attributes.position.needsUpdate = true;
+                lineIdx++;
+                const a2 = gridLines[lineIdx].geometry.attributes.position.array;
+                for (let j = 0; j < GRID_PTS; j++) {
+                    const z0 = gridCoords[j];
+                    a2[j * 3] = v;
+                    a2[j * 3 + 1] = gridYAt(v, z0, starSX, starSZ);
+                    a2[j * 3 + 2] = z0;
+                }
+                gridLines[lineIdx].geometry.attributes.position.needsUpdate = true;
+                lineIdx++;
+            }
+        }
+
+        function setGridVisible(v) {
+            gridLines.forEach(l => l.visible = v);
+        }
+
+        // ============ PHYSICS ============
+        // Star starts at periapsis on +x axis, velocity in +z
+        let starPos = new THREE.Vector3(PERIAPSIS, 0, 0);
+        let starVel = new THREE.Vector3(0, 0, V_PERIAPSIS);
+        let simulationTime = 0;
+        let starProperTime = 0;
+        let minDist = Infinity, maxDist = 0;
+
+        function gravAccel(pos) {
+            const r = pos.length();
+            if (r < 1) return new THREE.Vector3();
+            return pos.clone().normalize().multiplyScalar(-G * BH_MASS / (r * r));
+        }
+
+        function stepPhysics(dt) {
+            const acc = gravAccel(starPos);
+            const halfVel = starVel.clone().add(acc.clone().multiplyScalar(dt / 2));
+            starPos.add(halfVel.clone().multiplyScalar(dt));
+            const newAcc = gravAccel(starPos);
+            starVel.copy(halfVel.add(newAcc.clone().multiplyScalar(dt / 2)));
+            simulationTime += dt;
+            // Time dilation for proper time
+            const r = starPos.length();
+            const rs = BH_SCHWARZSCHILD;
+            const factor = r > rs ? Math.sqrt(1 - rs / r) : 0;
+            starProperTime += dt * factor;
+            // Track periapsis/apoapsis
+            const d = starPos.length();
+            if (d < minDist) minDist = d;
+            if (d > maxDist) maxDist = d;
+        }
+
+        // ============ PREDICTION ============
+        function computePrediction() {
+            let pPos = starPos.clone();
+            let pVel = starVel.clone();
+            const pdt = PREDICTION_DT_FACTOR;
+            const attr = predGeom.attributes.position;
+            for (let i = 0; i < MAX_PREDICTION_STEPS; i++) {
+                const acc = gravAccel(pPos);
+                const hv = pVel.clone().add(acc.clone().multiplyScalar(pdt / 2));
+                pPos = pPos.clone().add(hv.clone().multiplyScalar(pdt));
+                const na = gravAccel(pPos);
+                pVel = hv.add(na.clone().multiplyScalar(pdt / 2));
+                attr.array[i*3] = pPos.x*SCALE;
+                attr.array[i*3+1] = pPos.y*SCALE;
+                attr.array[i*3+2] = pPos.z*SCALE;
+            }
+            attr.needsUpdate = true;
+            predGeom.setDrawRange(0, MAX_PREDICTION_STEPS);
+            predLine.computeLineDistances();
+        }
+
+        // ============ UI ============
+        let userTimeScale = 15;
+        let maxTrailLen = 2000;
+        document.getElementById('timeScale').addEventListener('input', (e) => {
+            userTimeScale = parseFloat(e.target.value);
+            document.getElementById('tsVal').textContent = userTimeScale.toFixed(1) + 'x';
+        });
+        document.getElementById('trailLen').addEventListener('input', (e) => {
+            maxTrailLen = parseInt(e.target.value);
+            document.getElementById('tlVal').textContent = maxTrailLen;
+        });
+        document.getElementById('showGrid').addEventListener('change', (e) => {
+            showGrid = e.target.checked;
+            setGridVisible(showGrid);
+        });
+
+        // ============ ANIMATION ============
+        const clock = new THREE.Clock();
+        let predTimer = 0;
+        let gridTimer = 0;
+        let paused = false;
+        window.addEventListener('keydown', (e) => { if (e.code === 'Space') { e.preventDefault(); paused = !paused; } });
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const rawDelta = clock.getDelta();
+            if (paused) { controls.update(); renderer.render(scene, camera); return; }
+            const delta = Math.min(rawDelta, 0.1);
+
+            const physicsDt = delta * userTimeScale * 3600;
+            const steps = 20;
+            for (let i = 0; i < steps; i++) stepPhysics(physicsDt / steps);
+
+            // Visuals
+            const sx = starPos.x * SCALE, sz = starPos.z * SCALE;
+
+            // Disk rotation
+            disk.rotation.z += delta * 0.4;
+            photonRing.rotation.z -= delta * 0.6;
+
+            // Trail
+            const ta = trailGeom.attributes.position;
+            ta.array[trailIdx * 3] = sx;
+            ta.array[trailIdx * 3 + 1] = starMesh.position.y;
+            ta.array[trailIdx * 3 + 2] = sz;
+            ta.needsUpdate = true;
+            trailIdx = (trailIdx + 1) % MAX_TRAIL;
+            trailCount = Math.min(trailCount + 1, MAX_TRAIL);
+            trailGeom.setDrawRange(0, Math.min(trailCount, maxTrailLen));
+
+            // Prediction
+            predTimer += delta;
+            if (predTimer > 0.12) { computePrediction(); predTimer = 0; }
+
+            // Grid + objects sit ON TOP of the grid plane (y=0)
+            if (showGrid) {
+                updateGrid(sx, sz);
+                starMesh.position.set(sx, 0, sz);
+                bhCore.position.y = 0;
+            } else {
+                starMesh.position.set(sx, 0, sz);
+                bhCore.position.y = 0;
+            }
+
+            // UI
+            const dist = starPos.length();
+            const rs = BH_SCHWARZSCHILD;
+            const td = dist > rs ? Math.sqrt(1 - rs / dist) : 0;
+            document.getElementById('bhInfo').textContent = `Black Hole: ${(BH_MASS / SOLAR_MASS).toFixed(0)} M☉`;
+            document.getElementById('bhRS').textContent = `Schwarzschild Radius: ${(rs / 1000).toFixed(1)} km`;
+            document.getElementById('starInfo').textContent = `Star: ${(STAR_MASS / SOLAR_MASS).toFixed(1)} M☉`;
+            document.getElementById('starVel').textContent = `Star velocity: ${(starVel.length() / 1000).toFixed(1)} km/s`;
+            document.getElementById('starDist').textContent = `Distance to BH: ${(dist / 1e9).toFixed(2)} million km`;
+            document.getElementById('starTD').textContent = `Star time dilation: ${td.toFixed(12)}`;
+            document.getElementById('starClock').textContent = `Star proper time: ${(starProperTime / 86400).toFixed(2)} days`;
+            document.getElementById('simTime').textContent = `Coord. time: ${(simulationTime / 86400).toFixed(1)} days`;
+            document.getElementById('periapsis').textContent = `Periapsis: ${(minDist / 1e9).toFixed(2)} M km | Apoapsis: ${(maxDist / 1e9).toFixed(2)} M km`;
+
+            controls.update();
+            renderer.render(scene, camera);
+        }
+        animate();
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>

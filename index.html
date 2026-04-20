@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Orbit Physics Simulations</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: radial-gradient(ellipse at center, #0a0a2e 0%, #000 70%);
+            min-height: 100vh; display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+            font-family: 'Segoe UI', sans-serif; color: #ddd;
+        }
+        h1 { font-size: 2.4em; margin-bottom: 10px; color: #4fc3f7; text-shadow: 0 0 20px rgba(79,195,247,0.4); }
+        p.sub { color: #889; margin-bottom: 40px; font-size: 1.1em; }
+        .cards { display: flex; gap: 30px; flex-wrap: wrap; justify-content: center; }
+        .card {
+            background: rgba(20, 20, 50, 0.85); border: 1px solid #334;
+            border-radius: 16px; padding: 30px; width: 300px;
+            text-align: center; transition: transform 0.2s, border-color 0.2s;
+            cursor: pointer; text-decoration: none; color: #ddd;
+        }
+        .card:hover { transform: translateY(-6px); border-color: #4fc3f7; }
+        .card h2 { font-size: 1.3em; margin-bottom: 10px; }
+        .card p { font-size: 0.9em; color: #99a; line-height: 1.5; }
+        .card .icon { font-size: 3em; margin-bottom: 12px; }
+        .card.earth h2 { color: #4fc3f7; }
+        .card.dynamic h2 { color: #66bb6a; }
+        .card.blackhole h2 { color: #ff7043; }
+        .card.elliptical h2 { color: #ff9900; }
+        .card.merger h2 { color: #bb44ff; }
+        .card.kerr h2 { color: #ff6600; }
+        footer { margin-top: 50px; color: #556; font-size: 0.85em; }
+    </style>
+</head>
+<body>
+    <h1>Orbit Physics Engine</h1>
+    <p class="sub">Three.js gravitational simulations with trajectory prediction &amp; time dilation</p>
+    <div class="cards">
+        <a class="card earth" href="earth-moon.html">
+            <div class="icon">🌍🌙</div>
+            <h2>Earth — Moon</h2>
+            <p>Earth as a fixed point with the Moon orbiting under Newtonian gravity. Includes velocity Verlet integration, trajectory prediction, and time dilation readout.</p>
+        </a>
+        <a class="card dynamic" href="dynamic-simulator.html">
+            <div class="icon">⚙️🪐</div>
+            <h2>Dynamic Simulator</h2>
+            <p>Full GUI to create any number of bodies. Configure mass, density, position, velocity, acceleration, and fixed/free status. High-density bodies become black holes with Schwarzschild radius.</p>
+        </a>
+        <a class="card blackhole" href="blackhole-star.html">
+            <div class="icon">🕳️⭐</div>
+            <h2>Black Hole — Star Binary</h2>
+            <p>A 10 M☉ black hole and a 2 M☉ star in a true binary orbit around their common center of mass. Features accretion disk, photon ring, and gravitational time dilation.</p>
+        </a>
+        <a class="card elliptical" href="elliptical-bh-star.html">
+            <div class="icon">🌀⭐</div>
+            <h2>Elliptical BH — Star</h2>
+            <p>A supermassive (1000 M☉) black hole with a star in a highly elliptical orbit. Includes spacetime distortion grid, proper time clock, and periapsis/apoapsis tracking.</p>
+        </a>
+        <a class="card merger" href="bh-merger.html">
+            <div class="icon">💥🕳️</div>
+            <h2>Black Hole Merger</h2>
+            <p>Two black holes (30 + 10 M☉) spiral inward via gravitational wave emission, merger, and ringdown. Features visible GW ripples, spacetime grid distortion, and inspiral physics.</p>
+        </a>
+        <a class="card kerr" href="kerr-merger.html">
+            <div class="icon">🌀🕳️</div>
+            <h2>Kerr BH Merger</h2>
+            <p>Two spinning Kerr black holes (35 M☉ a*=0.9 + 15 M☉ a*=0.4) with visible frame dragging, ergospheres, Lense-Thirring effect on the spacetime grid, and quadrupolar gravitational waves.</p>
+        </a>
+    </div>
+    <footer>Built with Three.js — Newtonian N-body gravity with Velocity Verlet integration</footer>
+</body>
+</html>

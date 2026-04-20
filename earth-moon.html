@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Earth-Moon Orbit Simulation</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { overflow: hidden; background: #000; font-family: 'Segoe UI', sans-serif; }
+        canvas { display: block; }
+        #info {
+            position: absolute; top: 10px; left: 10px; color: #fff;
+            background: rgba(0,0,0,0.7); padding: 15px; border-radius: 8px;
+            font-size: 13px; min-width: 220px; pointer-events: none;
+        }
+        #info h2 { margin-bottom: 8px; font-size: 16px; color: #4fc3f7; }
+        #info p { margin: 3px 0; }
+        #controls {
+            position: absolute; bottom: 10px; left: 10px; color: #fff;
+            background: rgba(0,0,0,0.7); padding: 12px; border-radius: 8px;
+            font-size: 13px;
+        }
+        #controls label { margin-right: 10px; }
+        #controls input[type=range] { vertical-align: middle; }
+        .legend { position: absolute; top: 10px; right: 10px; color: #fff;
+            background: rgba(0,0,0,0.7); padding: 12px; border-radius: 8px; font-size: 13px; }
+        .legend span { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+    </style>
+</head>
+<body>
+    <div id="info">
+        <h2>Earth-Moon System</h2>
+        <p>Earth: Fixed position (center)</p>
+        <p id="moonDist">Moon distance: —</p>
+        <p id="moonVel">Moon velocity: —</p>
+        <p id="simTime">Simulation time: 0 days</p>
+        <p id="moonTimeDilation">Moon time dilation: —</p>
+    </div>
+    <div class="legend">
+        <p><span style="background:#4fc3f7"></span>Earth</p>
+        <p><span style="background:#ccc"></span>Moon</p>
+        <p style="color:#ff0;margin-top:4px">— Trajectory prediction</p>
+    </div>
+    <div id="controls">
+        <label>Time Speed: <input type="range" id="timeScale" min="0.1" max="50" step="0.1" value="5">
+        <span id="timeScaleVal">5x</span></label>
+        <label style="margin-left:15px">Trail Length: <input type="range" id="trailLen" min="50" max="2000" step="50" value="500">
+        <span id="trailLenVal">500</span></label>
+    </div>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        // ============ CONSTANTS ============
+        const G = 6.674e-11;                   // gravitational constant
+        const EARTH_MASS = 5.972e24;            // kg
+        const MOON_MASS = 7.342e22;             // kg
+        const EARTH_MOON_DIST = 3.844e8;        // meters
+        const MOON_ORBITAL_VEL = 1022;          // m/s
+        const SCALE = 1e-6;                     // 1 unit = 1e6 meters
+        const EARTH_RADIUS = 6.371e6;           // meters
+        const MOON_RADIUS = 1.737e6;            // meters
+        const C = 3e8;                          // speed of light m/s
+        const MAX_PREDICTION_STEPS = 600;       // prediction line max steps
+        const PREDICTION_DT_FACTOR = 500;       // seconds per prediction step
+
+        // ============ SCENE SETUP ============
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100000);
+        camera.position.set(0, 300, 500);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        document.body.appendChild(renderer.domElement);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+
+        // ============ STAR BACKGROUND ============
+        function createStarBackground() {
+            const starCount = 8000;
+            const positions = new Float32Array(starCount * 3);
+            const colors = new Float32Array(starCount * 3);
+            for (let i = 0; i < starCount; i++) {
+                const r = 5000 + Math.random() * 40000;
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(2 * Math.random() - 1);
+                positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+                positions[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
+                positions[i * 3 + 2] = r * Math.cos(phi);
+                const brightness = 0.5 + Math.random() * 0.5;
+                const tint = Math.random();
+                if (tint < 0.2) {
+                    colors[i * 3] = brightness; colors[i * 3 + 1] = brightness * 0.8; colors[i * 3 + 2] = brightness * 0.6;
+                } else if (tint < 0.4) {
+                    colors[i * 3] = brightness * 0.7; colors[i * 3 + 1] = brightness * 0.8; colors[i * 3 + 2] = brightness;
+                } else {
+                    colors[i * 3] = brightness; colors[i * 3 + 1] = brightness; colors[i * 3 + 2] = brightness;
+                }
+            }
+            const geom = new THREE.BufferGeometry();
+            geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+            const mat = new THREE.PointsMaterial({ size: 2, vertexColors: true, sizeAttenuation: false });
+            scene.add(new THREE.Points(geom, mat));
+        }
+        createStarBackground();
+
+        // ============ LIGHTING ============
+        scene.add(new THREE.AmbientLight(0x333333));
+        const sunLight = new THREE.DirectionalLight(0xffffff, 1.5);
+        sunLight.position.set(500, 300, 400);
+        scene.add(sunLight);
+
+        // ============ EARTH ============
+        const earthGeom = new THREE.SphereGeometry(EARTH_RADIUS * SCALE, 64, 64);
+        const earthMat = new THREE.MeshPhongMaterial({
+            color: 0x2244aa, emissive: 0x112244, specular: 0x333333, shininess: 25
+        });
+        const earthMesh = new THREE.Mesh(earthGeom, earthMat);
+        scene.add(earthMesh);
+
+        // Earth atmosphere glow
+        const glowGeom = new THREE.SphereGeometry(EARTH_RADIUS * SCALE * 1.05, 64, 64);
+        const glowMat = new THREE.MeshBasicMaterial({ color: 0x4fc3f7, transparent: true, opacity: 0.12 });
+        const glowMesh = new THREE.Mesh(glowGeom, glowMat);
+        scene.add(glowMesh);
+
+        // ============ MOON ============
+        const moonGeom = new THREE.SphereGeometry(MOON_RADIUS * SCALE * 3, 32, 32); // scaled up for visibility
+        const moonMat = new THREE.MeshPhongMaterial({ color: 0xaaaaaa, emissive: 0x222222, shininess: 5 });
+        const moonMesh = new THREE.Mesh(moonGeom, moonMat);
+        scene.add(moonMesh);
+
+        // ============ TRAIL ============
+        const MAX_TRAIL = 2000;
+        const trailPositions = new Float32Array(MAX_TRAIL * 3);
+        const trailGeom = new THREE.BufferGeometry();
+        trailGeom.setAttribute('position', new THREE.BufferAttribute(trailPositions, 3));
+        trailGeom.setDrawRange(0, 0);
+        const trailMat = new THREE.LineBasicMaterial({ color: 0x4488ff, transparent: true, opacity: 0.4 });
+        const trail = new THREE.Line(trailGeom, trailMat);
+        scene.add(trail);
+        let trailIndex = 0;
+        let trailCount = 0;
+
+        // ============ PREDICTION LINE ============
+        const predPositions = new Float32Array(MAX_PREDICTION_STEPS * 3);
+        const predGeom = new THREE.BufferGeometry();
+        predGeom.setAttribute('position', new THREE.BufferAttribute(predPositions, 3));
+        predGeom.setDrawRange(0, 0);
+        const predMat = new THREE.LineDashedMaterial({ color: 0xffff00, dashSize: 3, gapSize: 2, transparent: true, opacity: 0.7 });
+        const predLine = new THREE.Line(predGeom, predMat);
+        scene.add(predLine);
+
+        // ============ PHYSICS STATE ============
+        let moonPos = new THREE.Vector3(EARTH_MOON_DIST, 0, 0);   // meters
+        let moonVel = new THREE.Vector3(0, 0, MOON_ORBITAL_VEL);   // m/s
+        let simulationTime = 0;
+
+        // ============ SPACETIME DISTORTION GRID ============
+        const GRID_INNER = 600;
+        const GRID_OUTER = 50000;
+        const N_INNER = 500;
+        const N_OUTER = 40;
+        const WELL_DEPTH_EARTH = 80;
+        const WELL_WIDTH_EARTH = 30;
+        const WELL_DEPTH_MOON = 15;
+        const WELL_WIDTH_MOON = 10;
+        let gridLines = [];
+        let gridCoords = [];
+
+        function buildGridCoords() {
+            const coords = [];
+            for (let i = 0; i <= N_INNER; i++) {
+                coords.push(-GRID_INNER + (2 * GRID_INNER / N_INNER) * i);
+            }
+            for (let i = 1; i <= N_OUTER / 2; i++) {
+                const t = i / (N_OUTER / 2);
+                const ratio = GRID_OUTER / GRID_INNER;
+                const v = GRID_INNER * Math.pow(ratio, t);
+                coords.push(v);
+                coords.unshift(-v);
+            }
+            coords.sort((a, b) => a - b);
+            return coords;
+        }
+        gridCoords = buildGridCoords();
+        const GRID_PTS = gridCoords.length;
+
+        function createGrid() {
+            const material = new THREE.LineBasicMaterial({ color: 0x223355, transparent: true, opacity: 0.35 });
+            for (let i = 0; i < GRID_PTS; i++) {
+                const v = gridCoords[i];
+                const pts1 = [];
+                for (let j = 0; j < GRID_PTS; j++) pts1.push(new THREE.Vector3(gridCoords[j], 0, v));
+                const l1 = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts1), material);
+                scene.add(l1); gridLines.push(l1);
+                const pts2 = [];
+                for (let j = 0; j < GRID_PTS; j++) pts2.push(new THREE.Vector3(v, 0, gridCoords[j]));
+                const l2 = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts2), material);
+                scene.add(l2); gridLines.push(l2);
+            }
+        }
+        createGrid();
+
+        function computeWell(x, z, cx, cz, depth, width) {
+            const dx = x - cx, dz = z - cz;
+            const r = Math.sqrt(dx * dx + dz * dz);
+            return -depth * width / (r + width);
+        }
+
+        function updateGrid(moonSX, moonSZ) {
+            let lineIdx = 0;
+            for (let i = 0; i < GRID_PTS; i++) {
+                const v = gridCoords[i];
+                const a1 = gridLines[lineIdx].geometry.attributes.position.array;
+                for (let j = 0; j < GRID_PTS; j++) {
+                    const x0 = gridCoords[j];
+                    a1[j * 3] = x0;
+                    a1[j * 3 + 1] = computeWell(x0, v, 0, 0, WELL_DEPTH_EARTH, WELL_WIDTH_EARTH)
+                                   + computeWell(x0, v, moonSX, moonSZ, WELL_DEPTH_MOON, WELL_WIDTH_MOON);
+                    a1[j * 3 + 2] = v;
+                }
+                gridLines[lineIdx].geometry.attributes.position.needsUpdate = true;
+                lineIdx++;
+                const a2 = gridLines[lineIdx].geometry.attributes.position.array;
+                for (let j = 0; j < GRID_PTS; j++) {
+                    const z0 = gridCoords[j];
+                    a2[j * 3] = v;
+                    a2[j * 3 + 1] = computeWell(v, z0, 0, 0, WELL_DEPTH_EARTH, WELL_WIDTH_EARTH)
+                                   + computeWell(v, z0, moonSX, moonSZ, WELL_DEPTH_MOON, WELL_WIDTH_MOON);
+                    a2[j * 3 + 2] = z0;
+                }
+                gridLines[lineIdx].geometry.attributes.position.needsUpdate = true;
+                lineIdx++;
+            }
+        }
+
+        function gravitationalAccel(pos, centralMass) {
+            const r = pos.length();
+            if (r < 1) return new THREE.Vector3();
+            const a = -G * centralMass / (r * r);
+            return pos.clone().normalize().multiplyScalar(a);
+        }
+
+        // Velocity Verlet integrator
+        function stepPhysics(dt) {
+            const acc = gravitationalAccel(moonPos, EARTH_MASS);
+            const halfVel = moonVel.clone().add(acc.clone().multiplyScalar(dt / 2));
+            moonPos.add(halfVel.clone().multiplyScalar(dt));
+            const newAcc = gravitationalAccel(moonPos, EARTH_MASS);
+            moonVel.copy(halfVel.add(newAcc.clone().multiplyScalar(dt / 2)));
+            simulationTime += dt;
+        }
+
+        // ============ PREDICTION ============
+        function computePrediction() {
+            let pPos = moonPos.clone();
+            let pVel = moonVel.clone();
+            const pdt = PREDICTION_DT_FACTOR;
+            const attr = predGeom.attributes.position;
+            for (let i = 0; i < MAX_PREDICTION_STEPS; i++) {
+                const acc = gravitationalAccel(pPos, EARTH_MASS);
+                const halfV = pVel.clone().add(acc.clone().multiplyScalar(pdt / 2));
+                pPos = pPos.clone().add(halfV.clone().multiplyScalar(pdt));
+                const newAcc = gravitationalAccel(pPos, EARTH_MASS);
+                pVel = halfV.clone().add(newAcc.clone().multiplyScalar(pdt / 2));
+                const sx = pPos.x * SCALE;
+                const sy = pPos.y * SCALE;
+                const sz = pPos.z * SCALE;
+                attr.array[i * 3] = sx;
+                attr.array[i * 3 + 1] = sy;
+                attr.array[i * 3 + 2] = sz;
+            }
+            attr.needsUpdate = true;
+            predGeom.setDrawRange(0, MAX_PREDICTION_STEPS);
+            predLine.computeLineDistances();
+        }
+
+        // ============ TIME DILATION ============
+        function computeTimeDilation(pos, centralMass) {
+            const r = pos.length();
+            const rs = 2 * G * centralMass / (C * C); // Schwarzschild radius of Earth
+            if (r <= rs) return 0;
+            return Math.sqrt(1 - rs / r);
+        }
+
+        // ============ UI ============
+        const timeScaleSlider = document.getElementById('timeScale');
+        const timeScaleVal = document.getElementById('timeScaleVal');
+        const trailLenSlider = document.getElementById('trailLen');
+        const trailLenVal = document.getElementById('trailLenVal');
+        let userTimeScale = 5;
+        let maxTrailLen = 500;
+        timeScaleSlider.addEventListener('input', () => {
+            userTimeScale = parseFloat(timeScaleSlider.value);
+            timeScaleVal.textContent = userTimeScale + 'x';
+        });
+        trailLenSlider.addEventListener('input', () => {
+            maxTrailLen = parseInt(trailLenSlider.value);
+            trailLenVal.textContent = maxTrailLen;
+        });
+
+        // ============ ANIMATION ============
+        const clock = new THREE.Clock();
+        let predictionTimer = 0;
+        let paused = false;
+        window.addEventListener('keydown', (e) => { if (e.code === 'Space') { e.preventDefault(); paused = !paused; } });
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const rawDelta = clock.getDelta();
+            if (paused) { controls.update(); renderer.render(scene, camera); return; }
+            const delta = Math.min(rawDelta, 0.1); // cap to prevent explosion on tab unfocus
+            const physicsDt = delta * userTimeScale * 3600; // speed factor
+            const steps = 10;
+            for (let i = 0; i < steps; i++) {
+                stepPhysics(physicsDt / steps);
+            }
+
+            // Update moon visual position
+            const mx = moonPos.x * SCALE;
+            const my = moonPos.y * SCALE;
+            const mz = moonPos.z * SCALE;
+            moonMesh.position.set(mx, 0, mz);
+
+            // Update spacetime grid
+            updateGrid(mx, mz);
+
+            // Trail
+            const attr = trailGeom.attributes.position;
+            attr.array[trailIndex * 3] = mx;
+            attr.array[trailIndex * 3 + 1] = my;
+            attr.array[trailIndex * 3 + 2] = mz;
+            attr.needsUpdate = true;
+            trailIndex = (trailIndex + 1) % MAX_TRAIL;
+            trailCount = Math.min(trailCount + 1, MAX_TRAIL);
+            const drawLen = Math.min(trailCount, maxTrailLen);
+            trailGeom.setDrawRange(Math.max(0, trailIndex - drawLen + MAX_TRAIL) % MAX_TRAIL, drawLen);
+
+            // Prediction (update every few frames)
+            predictionTimer += delta;
+            if (predictionTimer > 0.1) {
+                computePrediction();
+                predictionTimer = 0;
+            }
+
+            // UI info
+            const dist = moonPos.length();
+            document.getElementById('moonDist').textContent = `Moon distance: ${(dist / 1000).toFixed(0)} km`;
+            document.getElementById('moonVel').textContent = `Moon velocity: ${moonVel.length().toFixed(1)} m/s`;
+            document.getElementById('simTime').textContent = `Simulation time: ${(simulationTime / 86400).toFixed(1)} days`;
+            const dilation = computeTimeDilation(moonPos, EARTH_MASS);
+            document.getElementById('moonTimeDilation').textContent = `Moon time dilation: ${dilation.toFixed(12)}`;
+
+            controls.update();
+            renderer.render(scene, camera);
+        }
+        animate();
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
